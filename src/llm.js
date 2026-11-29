@@ -263,13 +263,20 @@ async function chatAnthropic(cfg, model, system, messages, tools, maxTokens, ret
 // Gemini thinking models sign their tool calls (extra_content.google.thought_signature) and want the signature
 // back. Calls made by another provider have none: Google documents this placeholder for that case.
 const SKIP_SIG = 'skip_thought_signature_validator';
-function toOpenAI(system, messages, provider = null) {
+// Models that can't look at pictures need plain-text messages ("content must be a string")
+const TEXT_ONLY_PROVIDERS = new Set(['groq', 'deepseek']);
+const textOnlyModels = new Set(); // "provider|model" found to refuse images at run time
+function toOpenAI(system, messages, provider = null, { images = true } = {}) {
   const out = system ? [{ role: 'system', content: system }] : [];
   const imgs = [];
   const flush = () => {
     if (!imgs.length) return;
-    out.push({ role: 'user', content: [{ type: 'text', text: 'Images returned by view_image:' },
-      ...imgs.map((b) => ({ type: 'image_url', image_url: { url: `data:image/jpeg;base64,${b}` } }))] });
+    if (images) {
+      out.push({ role: 'user', content: [{ type: 'text', text: 'Images returned by view_image:' },
+        ...imgs.map((b) => ({ type: 'image_url', image_url: { url: `data:image/jpeg;base64,${b}` } }))] });
+    } else {
+      out.push({ role: 'user', content: `(${imgs.length} image(s) from view_image are not shown: this AI model can't see pictures. Judge from check_film, the file names and the text instead.)` });
+    }
     imgs.length = 0;
   };
   for (const m of messages) {
@@ -299,7 +306,20 @@ function toOpenAI(system, messages, provider = null) {
 }
 
 async function chatOpenAI(cfg, model, system, messages, tools, maxTokens, provider, retries = 4) {
-  const body = { model, messages: toOpenAI(system, messages, provider) };
+  const key = `${provider}|${model}`;
+  const images = !TEXT_ONLY_PROVIDERS.has(provider) && !textOnlyModels.has(key) && !cfg.text_only;
+  try { return await chatOpenAIOnce(cfg, model, system, messages, tools, maxTokens, provider, retries, images); }
+  catch (e) {
+    // the model refused the pictures: remember it and send text only
+    if (images && /content must be a string|image_url|does not support image|image input|vision|multimodal|unsupported content/i.test(e.message)) {
+      textOnlyModels.add(key);
+      return chatOpenAIOnce(cfg, model, system, messages, tools, maxTokens, provider, retries, false);
+    }
+    throw e;
+  }
+}
+async function chatOpenAIOnce(cfg, model, system, messages, tools, maxTokens, provider, retries, images) {
+  const body = { model, messages: toOpenAI(system, messages, provider, { images }) };
   if (tools && tools.length) body.tools = tools.map((t) => ({ type: 'function', function: t }));
   if (maxTokens && provider !== 'openai') body.max_tokens = maxTokens;
   const headers = { 'content-type': 'application/json' };
