@@ -59,9 +59,9 @@ const TOOLS = [
     parameters: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'integer' }, aspect: { type: 'string' } }, required: ['query'] } },
   { name: 'openverse_download', description: 'Download an Openverse image (id from openverse_search) into images/. The credit is added to credits.md automatically.',
     parameters: { type: 'object', properties: { id: { type: 'string' }, save_as: { type: 'string', description: 'short file name without extension' } }, required: ['id'] } },
-  { name: 'stock_video_search', description: 'Search free stock video clips (b-roll) on Pexels/Pixabay: real moving footage of places, nature, cities, crowds, machines, sky, water… Use generic scenes (not specific historic events or people). orientation: "landscape" (16:9 films) or "portrait" (Shorts).',
+  { name: 'stock_video_search', description: 'Search free video clips: Wikimedia Commons videos and the Internet Archive (real archive footage and old newsreels, public domain/free licences: the real thing for history), NASA (space, aviation, Earth), and Pexels/Pixabay stock b-roll if keys are set. Results show the source, year, licence and what it shows. Use archive footage only for what it really shows; use stock b-roll only for generic scenes. orientation: "landscape" (16:9 films) or "portrait" (Shorts).',
     parameters: { type: 'object', properties: { query: { type: 'string', description: 'in English, concrete: e.g. "old propeller plane flying", "sand dunes wind"' }, orientation: { type: 'string' }, limit: { type: 'integer' } }, required: ['query'] } },
-  { name: 'stock_video_download', description: 'Download a stock clip (id from stock_video_search, e.g. "pexels:123") into videos/. Returns its length in seconds. Use it as a scene background {"video": "videos/x.mp4"} or a "clip" element. Credit added automatically.',
+  { name: 'stock_video_download', description: 'Download a clip (id from stock_video_search, e.g. "archive:…", "commons:…", "nasa:…", "pexels:123") into videos/. Returns its length in seconds. Use it as a scene background {"video": "videos/x.mp4"} or a "clip" element. Credit added automatically.',
     parameters: { type: 'object', properties: { id: { type: 'string' }, save_as: { type: 'string' } }, required: ['id'] } },
   { name: 'tts_generate', description: 'Generate the narration audio for lines in film.json (narration ids) with the voice configured in Settings. Writes audio/<id>.mp3. Skips lines that already have audio unless force is true (use force after changing a line). Returns each line\'s length in seconds.',
     parameters: { type: 'object', properties: { ids: { type: 'array', items: { type: 'string' }, description: 'line ids; omit for all lines' },
@@ -485,7 +485,7 @@ async function executeTool(r, p, name, a) {
     }
     case 'stock_video_download': {
       const [prov, num] = String(a.id || '').split(':');
-      let prev = null; try { prev = JSON.parse(fs.readFileSync(path.join(root, 'credits.json'), 'utf8')).find((c) => c.title === `${prov === 'pixabay' ? 'Pixabay' : 'Pexels'} video ${num}`); } catch (_) { /* none */ }
+      let prev = null; try { prev = JSON.parse(fs.readFileSync(path.join(root, 'credits.json'), 'utf8')).find((c) => ['pexels', 'pixabay'].includes(prov) && c.title === `${prov === 'pixabay' ? 'Pixabay' : 'Pexels'} video ${num}`); } catch (_) { /* none */ }
       if (prev && fs.existsSync(path.join(root, prev.file))) return { content: `Already downloaded earlier: ${prev.file} (reused).` };
       const d = await media.stockDownload(root, a.id, a.save_as);
       return { content: `Saved ${d.file} (${Math.round(d.bytes / 1e6)} MB${d.seconds ? `, ${d.seconds} s` : ''}). ${d.license}, by ${d.author}.` };

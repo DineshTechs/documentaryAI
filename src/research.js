@@ -155,4 +155,4 @@ function addCredit(projectDir, credit) {
 }
 
 module.exports = {
-  alreadyDownloaded, webSearch, webFetch, commonsSearch, commonsDownload, addCredit, stripHtml };
+  alreadyDownloaded, webSearch, webFetch, commonsSearch, commonsDownload, addCredit, stripHtml, wmFetch, FREE };

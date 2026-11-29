@@ -1,7 +1,8 @@
 'use strict';
 // More visuals for the films:
 //  - Openverse: hundreds of millions of openly licensed images (Flickr, museums, Wikimedia…), no key needed
-//  - Stock video clips (b-roll) from Pexels and Pixabay (free API keys, set in Settings → Research)
+//  - Video clips with no key: Wikimedia Commons videos, the Internet Archive (public-domain films, incl. old
+//    newsreels) and NASA; plus Pexels and Pixabay stock footage if you add their free keys (Settings → Research)
 // Everything downloaded gets its credit in credits.json / credits.md, like the Commons images.
 const fs = require('fs');
 const path = require('path');
@@ -76,18 +77,52 @@ function pickFile(files, vertical) {
   return ok[0] || null;
 }
 
-async function stockSearch(query, { orientation = 'landscape', limit = 10 } = {}) {
+// ---- no-key sources
+const research = () => require('./research');
+async function wmJson(url) {
+  const r = await research().wmFetch(url, { signal: AbortSignal.timeout(60000) });
+  if (!r.ok) throw new Error(`Wikimedia HTTP ${r.status}`);
+  return r.json();
+}
+async function commonsVideos(query, limit) {
+  const d = await wmJson('https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrnamespace=6' +
+    `&gsrlimit=${Math.min(20, limit)}&gsrsearch=${encodeURIComponent(`${query} filetype:video`)}&prop=imageinfo&iiprop=url|size|mime|extmetadata`);
+  return Object.values((d.query && d.query.pages) || {}).map((pg) => {
+    const ii = (pg.imageinfo || [])[0] || {}, md = ii.extmetadata || {};
+    const lic = research().stripHtml(md.LicenseShortName?.value || '');
+    return { id: `commons:${pg.title.replace(/^File:/, '')}`, duration: ii.duration ? Math.round(ii.duration) : null, width: ii.width, height: ii.height,
+      by: research().stripHtml(md.Artist?.value || '').slice(0, 80), license: lic, about: research().stripHtml(md.ImageDescription?.value || pg.title).slice(0, 160), source: 'Wikimedia Commons', free: research().FREE.test(lic) };
+  }).filter((v) => v.free);
+}
+async function archiveVideos(query, limit) {
+  const q = `(${query}) AND mediatype:(movies) AND (licenseurl:(*publicdomain*) OR licenseurl:(*creativecommons.org/licenses/by/*) OR licenseurl:(*creativecommons.org/licenses/by-sa/*) OR collection:(prelinger))`;
+  const d = await getJson(`https://archive.org/advancedsearch.php?${new URLSearchParams({ q, 'fl[]': 'identifier', rows: String(Math.min(15, limit)), output: 'json' })}&fl[]=title&fl[]=year&fl[]=licenseurl&fl[]=description&fl[]=creator`);
+  return ((d.response && d.response.docs) || []).map((x) => ({ id: `archive:${x.identifier}`, year: x.year, by: [].concat(x.creator || [])[0] || '',
+    license: x.licenseurl ? (/publicdomain/.test(x.licenseurl) ? 'Public domain' : x.licenseurl.replace(/^https?:\/\//, '')) : 'Public domain (Prelinger Archives)',
+    about: `${x.title || ''}. ${String([].concat(x.description || [])[0] || '').replace(/<[^>]+>/g, ' ').slice(0, 140)}`, source: 'Internet Archive' }));
+}
+async function nasaVideos(query, limit) {
+  const d = await getJson(`https://images-api.nasa.gov/search?${new URLSearchParams({ q: query, media_type: 'video', page_size: String(Math.min(15, limit)) })}`);
+  return ((d.collection && d.collection.items) || []).map((it) => { const x = (it.data || [])[0] || {};
+    return { id: `nasa:${x.nasa_id}`, year: String(x.date_created || '').slice(0, 4), by: x.center || 'NASA', license: 'NASA media (generally not copyrighted)', about: `${x.title || ''}. ${String(x.description || '').slice(0, 120)}`, source: 'NASA' }; });
+}
+
+async function stockSearch(query, { orientation = 'landscape', limit = 10, sources = null } = {}) {
   const k = keys();
-  if (!k.pexels_key && !k.pixabay_key) throw new Error('Add a free Pexels or Pixabay API key in Settings → Research to use stock video clips.');
   const out = [], errors = [];
-  if (k.pexels_key) {
+  const want = (s) => !sources || sources.includes(s);
+  const noKey = [['commons', commonsVideos], ['archive', archiveVideos], ['nasa', nasaVideos]];
+  await Promise.all(noKey.filter(([n]) => want(n)).map(async ([n, fn]) => {
+    try { out.push(...(await fn(query, Math.max(4, Math.ceil(limit / 2))))); } catch (e) { errors.push(`${n}: ${e.message}`); }
+  }));
+  if (k.pexels_key && want('pexels')) {
     try {
       const d = await getJson(`https://api.pexels.com/videos/search?${new URLSearchParams({ query, orientation, per_page: String(Math.min(15, limit)) })}`, { Authorization: k.pexels_key });
       for (const v of d.videos || []) out.push({ id: `pexels:${v.id}`, duration: v.duration, width: v.width, height: v.height, by: v.user && v.user.name, page: v.url,
         about: String(v.url || '').split('/').filter(Boolean).pop().replace(/-\d+$/, '').replace(/-/g, ' ') });
     } catch (e) { errors.push(`Pexels: ${e.message}`); }
   }
-  if (k.pixabay_key) {
+  if (k.pixabay_key && want('pixabay')) {
     try {
       const d = await getJson(`https://pixabay.com/api/videos/?${new URLSearchParams({ key: k.pixabay_key, q: query, per_page: String(Math.max(3, Math.min(20, limit))), safesearch: 'true' })}`);
       for (const v of d.hits || []) {
@@ -98,7 +133,8 @@ async function stockSearch(query, { orientation = 'landscape', limit = 10 } = {}
   }
   if (!out.length && errors.length) throw new Error(errors.join(' | '));
   const vertical = orientation === 'portrait';
-  return out.filter((v) => !v.width || !v.height || (vertical ? v.height >= v.width : v.width >= v.height)).slice(0, limit);
+  // archive footage is often 4:3 or square: keep it (it gets cropped/framed); only drop clearly wrong orientation from stock sites
+  return out.filter((v) => !v.width || !v.height || ['Wikimedia Commons', 'Internet Archive', 'NASA'].includes(v.source) || (vertical ? v.height >= v.width : v.width >= v.height)).slice(0, limit * 2);
 }
 
 async function stockDownload(projectDir, id, saveAs) {
@@ -120,8 +156,40 @@ async function stockDownload(projectDir, id, saveAs) {
     const f = (v.videos.large && v.videos.large.url && v.videos.large.width <= 2600 ? v.videos.large : null) || v.videos.medium || v.videos.small;
     link = f.url;
     credit = { title: `Pixabay video ${num}`, page: v.pageURL, license: 'Pixabay Content License', licenseUrl: 'https://pixabay.com/service/license-summary/', author: v.user || 'Pixabay', source: 'Pixabay' };
-  } else throw new Error('Use an id from stock_video_search, like "pexels:123456".');
-  const rel = `videos/${safeName(saveAs, `${provider}_${num}`)}.mp4`;
+  } else if (provider === 'commons') {
+    const title = `File:${String(id).slice('commons:'.length)}`;
+    const d = await wmJson('https://commons.wikimedia.org/w/api.php?action=query&format=json&prop=imageinfo|videoinfo&iiprop=url|size|mime|extmetadata' +
+      `&viprop=derivatives&titles=${encodeURIComponent(title)}`);
+    const pg = Object.values((d.query && d.query.pages) || {})[0] || {};
+    const ii = (pg.imageinfo || [])[0], md = (ii && ii.extmetadata) || {};
+    if (!ii) throw new Error(`Not found on Wikimedia Commons: ${title}`);
+    const lic = research().stripHtml(md.LicenseShortName?.value || '');
+    if (!research().FREE.test(lic)) throw new Error(`"${title}" is licensed "${lic || 'unknown'}", not a free licence.`);
+    // a 720p/1080p transcode is much smaller than the original
+    const der = ((pg.videoinfo || [])[0] || {}).derivatives || [];
+    const pick = der.filter((x) => /webm|mp4/.test(x.type || '') && (x.height || 0) <= 1080).sort((a, b) => (b.height || 0) - (a.height || 0))[0];
+    link = (pick && pick.src) || ii.url;
+    credit = { title: title.replace(/^File:/, ''), page: ii.descriptionurl, license: lic, licenseUrl: md.LicenseUrl?.value || '', author: research().stripHtml(md.Artist?.value || 'Unknown').slice(0, 200), source: 'Wikimedia Commons' };
+  } else if (provider === 'archive') {
+    const ident = String(id).slice('archive:'.length);
+    const m = await getJson(`https://archive.org/metadata/${encodeURIComponent(ident)}`);
+    const files = (m.files || []).filter((f) => /\.(mp4|m4v|mpeg4)$/i.test(f.name) || /h\.264|mpeg4/i.test(f.format || ''));
+    files.sort((a, b) => (/\.mp4$/i.test(b.name) - /\.mp4$/i.test(a.name)) || ((+a.size || 9e12) - (+b.size || 9e12)));
+    const f = files.find((x) => (+x.size || 0) < 250e6 && (+x.size || 0) > 200e3) || files[0];
+    if (!f) throw new Error('No MP4 file in this Internet Archive item.');
+    link = `https://archive.org/download/${encodeURIComponent(ident)}/${f.name.split('/').map(encodeURIComponent).join('/')}`;
+    const md = m.metadata || {};
+    credit = { title: [].concat(md.title || ident)[0], page: `https://archive.org/details/${ident}`, license: md.licenseurl ? md.licenseurl : 'Public domain (Prelinger Archives)', licenseUrl: md.licenseurl || '', author: [].concat(md.creator || 'Unknown')[0], source: 'Internet Archive' };
+  } else if (provider === 'nasa') {
+    const nid = String(id).slice('nasa:'.length);
+    const list = await getJson(`https://images-assets.nasa.gov/video/${encodeURIComponent(nid)}/collection.json`);
+    const urls = (Array.isArray(list) ? list : []).filter((u) => /\.mp4$/i.test(u));
+    link = (urls.find((u) => /~medium\.mp4$/i.test(u)) || urls.find((u) => /~large\.mp4$/i.test(u)) || urls.find((u) => !/~orig/i.test(u)) || urls[0] || '').replace(/^http:/, 'https:');
+    if (!link) throw new Error('No MP4 for this NASA video.');
+    credit = { title: `NASA video ${nid}`, page: `https://images.nasa.gov/details/${nid}`, license: 'NASA media (not copyrighted unless noted)', licenseUrl: 'https://www.nasa.gov/nasa-brand-center/images-and-media/', author: 'NASA', source: 'NASA' };
+  } else throw new Error('Use an id from stock_video_search, like "commons:…", "archive:…", "nasa:…" or "pexels:123456".');
+  const ext = /\.webm(\?|$)/i.test(link) ? '.webm' : '.mp4';
+  const rel = `videos/${safeName(saveAs, `${provider}_${String(num || '').slice(0, 30)}`)}${ext}`;
   const bytes = await download(link, path.join(projectDir, rel), 250e6);
   let seconds = null;
   try { seconds = +(await require('./renderer/ffmpeg').duration(path.join(projectDir, rel))).toFixed(1); } catch (_) { /* fine */ }

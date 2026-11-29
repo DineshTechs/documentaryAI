@@ -26,10 +26,11 @@ in `film.json`. The renderer turns it into a 1080p MP4 with captions, chapters a
    - **Plenty of pictures**: plan a new image or clip every 6–10 s of film (Shorts: every 3–5 s), e.g. 15–20 for a
      2½-minute film. When Commons has too few good ones, use `openverse_search` / `openverse_download` (openly
      licensed photos from Flickr, museums and archives).
-   - **Moving footage (b-roll)**: with `stock_video_search` / `stock_video_download` get 3–6 short real clips of
-     generic scenes the story mentions: the sky, the sea, a desert, a city street, old machines, a crowd, fire,
-     rain, a road at night. Never use stock footage to show a specific historic event or a real person (that would
-     mislead viewers); use archive photos for those.
+   - **Moving footage**: with `stock_video_search` / `stock_video_download` get 3–6 real clips. First look for
+     **real archive footage** of the subject (Internet Archive newsreels, Commons videos, NASA): for history it is
+     the best visual there is. Add generic b-roll for the rest (the sky, the sea, a desert, a city street, old
+     machines, a crowd, rain). Only show a clip as what it really is: never present generic or unrelated footage as
+     a specific real event or person.
 
 4. **Scene** (`set_stage scene`)
    - Only start this after the Images stage: list `images/` first and plan each scene around a real image.

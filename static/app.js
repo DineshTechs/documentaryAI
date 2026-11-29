@@ -932,7 +932,7 @@ async function viewSettings(section = "overview") {
     voice: voiceReady ? ["ok", META.tts_providers[vp].split(" (")[0]] : vp === "none" ? ["todo", "No voice: films are silent (fine for testing)"] : ["need", "Voice chosen but key/voice missing"],
     youtube: ytStatus.connected ? ["ok", `Connected: ${ytStatus.channel || "your channel"}`] : ["todo", "Not connected (needed only for auto-upload)"],
     telegram: tg.enabled && has(tg.bot_token) ? ["ok", "Enabled"] : ["todo", "Optional: control from your phone"],
-    research: [has(se.pexels_key) || has(se.pixabay_key) ? "ok" : "todo", `${has(se.brave_key) ? "Brave Search" : "Wikipedia"} · ${has(se.pexels_key) || has(se.pixabay_key) ? `video clips: ${[has(se.pexels_key) && "Pexels", has(se.pixabay_key) && "Pixabay"].filter(Boolean).join(" + ")}` : "add a free Pexels or Pixabay key for video clips"}`],
+    research: ["ok", `${has(se.brave_key) ? "Brave Search" : "Wikipedia"} · video: Commons, Internet Archive, NASA${has(se.pexels_key) ? " + Pexels" : ""}${has(se.pixabay_key) ? " + Pixabay" : ""}`],
     system: dbs.backend === "mongodb" && dbs.ok ? ["ok", `MongoDB (${dbs.db})`] : dbs.error ? ["need", `Database problem: ${dbs.error}`] : ["ok", "Local files"],
   };
   const dot = (k) => (status[k] ? `<i class="sdot ${status[k][0]}"></i>` : "");
@@ -1054,8 +1054,8 @@ async function viewSettings(section = "overview") {
     <section class="spane" data-pane="research">
       <h2>Research</h2><p class="hint">The agent always uses Wikipedia and reads web pages. Add a Brave Search key for full web search (free tier available at brave.com/search/api).</p>
       <div class="row">${field("s-brave", "Brave Search API key (optional)", se.brave_key, { type: "password" })}<div></div></div>
-      <h3>Stock video clips (b-roll)</h3>
-      <p class="hint">Real moving footage between the photos keeps viewers watching. Both keys are free: <a href="https://www.pexels.com/api/" target="_blank" rel="noopener">pexels.com/api</a> (sign up → "Your API key") and <a href="https://pixabay.com/api/docs/" target="_blank" rel="noopener">pixabay.com/api/docs</a> (sign up, the key is shown on that page). One is enough; with both the agent has more to choose from. Openverse photos need no key.</p>
+      <h3>Video clips</h3>
+      <p class="hint">Real moving footage between the photos keeps viewers watching. These work with <b>no key</b>: Wikimedia Commons videos, the Internet Archive (public-domain films and old newsreels) and NASA, plus Openverse photos. Optional extra stock b-roll: free keys from <a href="https://www.pexels.com/api/" target="_blank" rel="noopener">pexels.com/api</a> or <a href="https://pixabay.com/api/docs/" target="_blank" rel="noopener">pixabay.com/api/docs</a>.</p>
       <div class="row">${field("s-pexels", "Pexels API key", se.pexels_key, { type: "password" })}${field("s-pixabay", "Pixabay API key", se.pixabay_key, { type: "password" })}</div>
     </section>
 
