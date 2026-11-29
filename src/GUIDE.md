@@ -23,6 +23,12 @@ in `film.json`. The renderer turns it into a 1080p MP4 with captions, chapters a
      licensed files can be downloaded; credits are recorded automatically in `credits.md`.
    - Use the user's own uploads when they fit.
    - Never present invented or AI-made images as real archive photos of real people or events.
+   - **Shot list first** (`shots.md`): for every narration line write what it says and the exact picture that SHOWS
+     it, then search for that specific thing, line by line, not just the film's topic. "All continents were once one
+     supercontinent" needs a map of Pangaea (search "Pangaea supercontinent map"); "the engine weighed 82 kg" needs
+     the engine; "he was born in Dayton" needs Dayton or a map. Ideas, processes and comparisons need a **diagram,
+     map or illustration**: Commons and Openverse have many (search "<idea> diagram", "<idea> map", "<idea>
+     illustration"). Archive photos of the real people, places and objects come first.
    - **Plenty of pictures**: plan a new image or clip every 6–10 s of film (Shorts: every 3–5 s), e.g. 15–20 for a
      2½-minute film. When Commons has too few good ones, use `openverse_search` / `openverse_download` (openly
      licensed photos from Flickr, museums and archives).
@@ -101,6 +107,9 @@ Viewers decide in the first 3 seconds and leave the moment nothing new happens. 
   "tone": "sepia"}`) behind a title, counter, labels or the narration, or as a framed `clip` element on the board
   next to photos. Grade it to the look (`tone`: sepia / bw / faded / warm / cool / dark) so it matches the photos.
   Use 1 clip every 20–40 s; never stock footage for a specific real event or person.
+- **Picture on the line**: each picture enters exactly when its line starts (`"enter": {"at": "l12"}`), so the
+  viewer sees the supercontinent while hearing about it, not a scene later. Before `render_draft`, run
+  `review_visuals` and fix every line it marks as unrelated or generic.
 - **Photo montage**: in longer scenes show 2–3 photos one after another (each entering on its narration line,
   the camera moving to each) rather than one photo for 15 seconds.
 - Use `title` cards for chapter breaks, and for the film title only after the hook. Scenes with a `chapter` get an

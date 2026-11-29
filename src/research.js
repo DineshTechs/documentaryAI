@@ -131,6 +131,7 @@ async function commonsDownload(projectDir, fileTitle, saveAs) {
   const credit = {
     file: rel, title, page: ii.descriptionurl, license, licenseUrl: md.LicenseUrl?.value || '',
     author: stripHtml(md.Artist?.value || 'Unknown').slice(0, 200), credit: stripHtml(md.Credit?.value || '').slice(0, 200),
+    description: stripHtml(md.ImageDescription?.value || '').slice(0, 220), // what the picture shows (used by review_visuals)
   };
   addCredit(projectDir, credit);
   return { file: rel, bytes: buf.length, ...credit };

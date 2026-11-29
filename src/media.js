@@ -62,7 +62,8 @@ async function openverseDownload(projectDir, id, saveAs) {
   const rel = `images/${safeName(saveAs || x.title, `ov_${String(id).slice(0, 8)}`)}${ext}`;
   const bytes = await download(x.url, path.join(projectDir, rel), 40e6);
   const credit = { file: rel, title: x.title || 'Untitled', page: x.foreign_landing_url || '', license: `${String(x.license).toUpperCase()} ${x.license_version || ''}`.trim(),
-    licenseUrl: x.license_url || '', author: x.creator || 'Unknown', credit: x.attribution || '', source: `${x.source || 'Openverse'} via Openverse` };
+    licenseUrl: x.license_url || '', author: x.creator || 'Unknown', credit: x.attribution || '', source: `${x.source || 'Openverse'} via Openverse`,
+    description: [x.title, (x.tags || []).map((t) => t.name).slice(0, 8).join(', ')].filter(Boolean).join(' — ').slice(0, 220) };
   addCredit(projectDir, credit);
   return { file: rel, bytes, ...credit };
 }
@@ -147,7 +148,7 @@ async function stockDownload(projectDir, id, saveAs) {
     const f = pickFile(v.video_files || [], v.height > v.width);
     if (!f) throw new Error('No downloadable MP4 for this clip.');
     link = f.link;
-    credit = { title: `Pexels video ${num}`, page: v.url, license: 'Pexels License', licenseUrl: 'https://www.pexels.com/license/', author: (v.user && v.user.name) || 'Pexels', source: 'Pexels' };
+    credit = { title: `Pexels video ${num}`, description: String(v.url || '').split('/').filter(Boolean).pop().replace(/-\d+$/, '').replace(/-/g, ' '), page: v.url, license: 'Pexels License', licenseUrl: 'https://www.pexels.com/license/', author: (v.user && v.user.name) || 'Pexels', source: 'Pexels' };
   } else if (provider === 'pixabay') {
     if (!k.pixabay_key) throw new Error('No Pixabay API key in Settings → Research.');
     const d = await getJson(`https://pixabay.com/api/videos/?${new URLSearchParams({ key: k.pixabay_key, id: num })}`);
@@ -155,7 +156,7 @@ async function stockDownload(projectDir, id, saveAs) {
     if (!v) throw new Error('Clip not found on Pixabay.');
     const f = (v.videos.large && v.videos.large.url && v.videos.large.width <= 2600 ? v.videos.large : null) || v.videos.medium || v.videos.small;
     link = f.url;
-    credit = { title: `Pixabay video ${num}`, page: v.pageURL, license: 'Pixabay Content License', licenseUrl: 'https://pixabay.com/service/license-summary/', author: v.user || 'Pixabay', source: 'Pixabay' };
+    credit = { title: `Pixabay video ${num}`, description: v.tags || '', page: v.pageURL, license: 'Pixabay Content License', licenseUrl: 'https://pixabay.com/service/license-summary/', author: v.user || 'Pixabay', source: 'Pixabay' };
   } else if (provider === 'commons') {
     const title = `File:${String(id).slice('commons:'.length)}`;
     const d = await wmJson('https://commons.wikimedia.org/w/api.php?action=query&format=json&prop=imageinfo|videoinfo&iiprop=url|size|mime|extmetadata' +
@@ -169,7 +170,7 @@ async function stockDownload(projectDir, id, saveAs) {
     const der = ((pg.videoinfo || [])[0] || {}).derivatives || [];
     const pick = der.filter((x) => /webm|mp4/.test(x.type || '') && (x.height || 0) <= 1080).sort((a, b) => (b.height || 0) - (a.height || 0))[0];
     link = (pick && pick.src) || ii.url;
-    credit = { title: title.replace(/^File:/, ''), page: ii.descriptionurl, license: lic, licenseUrl: md.LicenseUrl?.value || '', author: research().stripHtml(md.Artist?.value || 'Unknown').slice(0, 200), source: 'Wikimedia Commons' };
+    credit = { title: title.replace(/^File:/, ''), description: research().stripHtml(md.ImageDescription?.value || '').slice(0, 220), page: ii.descriptionurl, license: lic, licenseUrl: md.LicenseUrl?.value || '', author: research().stripHtml(md.Artist?.value || 'Unknown').slice(0, 200), source: 'Wikimedia Commons' };
   } else if (provider === 'archive') {
     const ident = String(id).slice('archive:'.length);
     const m = await getJson(`https://archive.org/metadata/${encodeURIComponent(ident)}`);
@@ -179,7 +180,7 @@ async function stockDownload(projectDir, id, saveAs) {
     if (!f) throw new Error('No MP4 file in this Internet Archive item.');
     link = `https://archive.org/download/${encodeURIComponent(ident)}/${f.name.split('/').map(encodeURIComponent).join('/')}`;
     const md = m.metadata || {};
-    credit = { title: [].concat(md.title || ident)[0], page: `https://archive.org/details/${ident}`, license: md.licenseurl ? md.licenseurl : 'Public domain (Prelinger Archives)', licenseUrl: md.licenseurl || '', author: [].concat(md.creator || 'Unknown')[0], source: 'Internet Archive' };
+    credit = { title: [].concat(md.title || ident)[0], description: String([].concat(md.description || '')[0]).replace(/<[^>]+>/g, ' ').slice(0, 220), page: `https://archive.org/details/${ident}`, license: md.licenseurl ? md.licenseurl : 'Public domain (Prelinger Archives)', licenseUrl: md.licenseurl || '', author: [].concat(md.creator || 'Unknown')[0], source: 'Internet Archive' };
   } else if (provider === 'nasa') {
     const nid = String(id).slice('nasa:'.length);
     const list = await getJson(`https://images-assets.nasa.gov/video/${encodeURIComponent(nid)}/collection.json`);

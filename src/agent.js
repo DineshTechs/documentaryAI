@@ -63,6 +63,8 @@ const TOOLS = [
     parameters: { type: 'object', properties: { query: { type: 'string', description: 'in English, concrete: e.g. "old propeller plane flying", "sand dunes wind"' }, orientation: { type: 'string' }, limit: { type: 'integer' } }, required: ['query'] } },
   { name: 'stock_video_download', description: 'Download a clip (id from stock_video_search, e.g. "archive:…", "commons:…", "nasa:…", "pexels:123") into videos/. Returns its length in seconds. Use it as a scene background {"video": "videos/x.mp4"} or a "clip" element. Credit added automatically.',
     parameters: { type: 'object', properties: { id: { type: 'string' }, save_as: { type: 'string' } }, required: ['id'] } },
+  { name: 'review_visuals', description: 'Check that every narration line SHOWS what it talks about: lists, per line, the pictures on screen while it is spoken and marks lines where they are unrelated or only generic, with a search query for the right picture. Run it after building the scenes and before render_draft, and fix every weak line (find and place the matching image, map or diagram so it appears on that line).',
+    parameters: { type: 'object', properties: {} } },
   { name: 'tts_generate', description: 'Generate the narration audio for lines in film.json (narration ids) with the voice configured in Settings. Writes audio/<id>.mp3. Skips lines that already have audio unless force is true (use force after changing a line). Returns each line\'s length in seconds.',
     parameters: { type: 'object', properties: { ids: { type: 'array', items: { type: 'string' }, description: 'line ids; omit for all lines' },
       force: { type: 'boolean', description: 'Regenerate lines that already have audio. Lines whose text and voice did not change are kept anyway (saves voice credits).' } } } },
@@ -571,6 +573,11 @@ async function executeTool(r, p, name, a) {
       }
       return { content: out.join('\n') };
     }
+    case 'review_visuals': {
+      const res = await require('./visuals').review(root, p.id);
+      store.updateProject(p.id, { visuals_reviewed_at: Date.now(), visuals_weak: res.weak.length });
+      return { content: `${res.report}${res.weak.length ? '\nFix these: search for the suggested picture (commons_search / openverse_search / stock_video_search), download it, and show it on that line ("enter": {"at": "<line id>"}). For ideas and processes use a map or diagram. Then run review_visuals again.' : '\nAll lines are illustrated well.'}` };
+    }
     case 'check_film': {
       const res = await render(r, p, 'inspect', {}, 'check');
       let note = '';
@@ -581,7 +588,14 @@ async function executeTool(r, p, name, a) {
     }
     case 'render_stills': return { content: fmtResult(await render(r, p, 'stills', { times: a.times || [] }, 'stills')) + '\nLook at them with view_image.' };
     case 'render_contact_sheet': return { content: fmtResult(await render(r, p, 'contact', { count: Math.min(24, Math.max(4, a.count || 12)) }, 'contact sheet')) + '\nLook at it with view_image.' };
-    case 'render_draft': return { content: fmtResult(await render(r, p, 'film', { quality: 'draft', from: a.from || 0, to: a.to }, 'draft')) };
+    case 'render_draft': {
+      let fm = 0; try { fm = fs.statSync(path.join(root, 'film.json')).mtimeMs; } catch (_) { /* */ }
+      const pr = store.getProject(p.id);
+      if (!pr.visuals_reviewed_at || pr.visuals_reviewed_at < fm) {
+        if (pr.visuals_nag !== fm) { store.updateProject(p.id, { visuals_nag: fm }); return { content: 'Before the draft: run review_visuals to check that each line shows what it talks about, and fix the weak lines. (Call render_draft again to skip.)' }; }
+      }
+      return { content: fmtResult(await render(r, p, 'film', { quality: 'draft', from: a.from || 0, to: a.to }, 'draft')) };
+    }
     case 'render_final': return { content: fmtResult(await render(r, p, 'film', { quality: 'final' }, 'final render')) };
     case 'make_thumbnails': {
       const res = await youtube.designThumbnails(p, projectRoot(p), (a.variants || []).slice(0, 4));
