@@ -530,7 +530,7 @@ function chaptersText(tl) {
 async function renderFilm(dir, { quality = 'final', from, to, onProgress, allowSilent = false } = {}) {
   const tl = await buildTimeline(dir);
   if (tl.errors.length) return { ok: false, errors: tl.errors, warnings: tl.warnings };
-  if (quality !== 'draft' && !allowSilent && (tl.missingAudio || []).length)
+  if (!allowSilent && (tl.missingAudio || []).length) // no silent videos, not even drafts
     return { ok: false, errors: [`${tl.missingAudio.length} narration line(s) have no audio, so the video would go silent there (${tl.missingAudio.slice(0, 10).join(', ')}${tl.missingAudio.length > 10 ? '…' : ''}). Generate their voice first.`], warnings: tl.warnings };
   const outDir = path.join(dir, 'out');
   fs.mkdirSync(outDir, { recursive: true });

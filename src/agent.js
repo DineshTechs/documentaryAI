@@ -395,6 +395,22 @@ async function prepareMessages(p, msgs) {
 }
 
 // ---------------------------------------------------------------- tool execution
+// Before any render: every narration line must have usable audio. Retry the voice for the missing/cut-off lines;
+// if that still fails, stop (a video with silent parts is never rendered).
+async function ensureAudio(r, p, root) {
+  const { buildTimeline } = require('./renderer/timeline');
+  const tl = await buildTimeline(root).catch(() => null);
+  if (!tl || tl.errors.length) return null; // the render reports those itself
+  const missing = [...new Set([...(tl.missingAudio || []), ...(tl.clippedAudio || [])])];
+  if (!missing.length) return null;
+  store.addEvent(p.id, 'system', `${missing.length} line(s) have no usable audio (${missing.slice(0, 8).join(', ')}${missing.length > 8 ? '…' : ''}): making the voice again before rendering.`);
+  const res = await executeTool(r, p, 'tts_generate', { ids: missing, force: true }).catch((e) => ({ content: e.message }));
+  const tl2 = await buildTimeline(root).catch(() => null);
+  const still = tl2 ? [...new Set([...(tl2.missingAudio || []), ...(tl2.clippedAudio || [])])] : missing;
+  if (!still.length) return null;
+  return { stop: true, content: `Stopped before rendering: ${still.length} narration line(s) still have no usable voice after a retry (${still.slice(0, 10).join(', ')}${still.length > 10 ? '…' : ''}), and a video with silent parts is not rendered.\nLast voice result: ${String(res.content || '').split('\n').slice(-3).join(' ').slice(0, 400)}\nCheck Settings → Narration voice → Test voice, then press Retry / resume.` };
+}
+
 // Research results are kept for 7 days in the film's .cache folder
 async function cached(root, kind, key, fn) {
   const dir = path.join(root, '.cache');
@@ -618,13 +634,12 @@ async function executeTool(r, p, name, a) {
       if (!pr.visuals_reviewed_at || pr.visuals_reviewed_at < fm) {
         if (pr.visuals_nag !== fm) { store.updateProject(p.id, { visuals_nag: fm }); return { content: 'Before the draft: run review_visuals to check that each line shows what it talks about, and fix the weak lines. (Call render_draft again to skip.)' }; }
       }
+      { const stop = await ensureAudio(r, p, root); if (stop) return stop; }
       return { content: fmtResult(await render(r, p, 'film', { quality: 'draft', from: a.from || 0, to: a.to }, 'draft')) };
     }
     case 'render_final': {
-      // never publish a film with silent stretches
-      const tl = await require('./renderer/timeline').buildTimeline(root).catch(() => null);
-      if (tl && (tl.missingAudio || []).length) return { content: `Not rendered: ${tl.missingAudio.length} narration line(s) have no audio, so the film would go silent there: ${tl.missingAudio.slice(0, 12).join(', ')}${tl.missingAudio.length > 12 ? '…' : ''}. Run tts_generate with "ids": ${JSON.stringify(tl.missingAudio.slice(0, 40))} first.` };
-      if (tl && (tl.clippedAudio || []).length) return { content: `Not rendered: the audio of ${tl.clippedAudio.join(', ')} looks cut off. Run tts_generate with "force": true and "ids": ${JSON.stringify(tl.clippedAudio)} first.` };
+      // never render a film with silent stretches: retry the voice, else stop
+      { const stop = await ensureAudio(r, p, root); if (stop) return stop; }
       return { content: fmtResult(await render(r, p, 'film', { quality: 'final' }, 'final render')) };
     }
     case 'make_thumbnails': {
@@ -764,6 +779,11 @@ async function loop(r) {
         if (out.image) msg.image = out.image;
         store.addMessage(pid, msg);
         store.addEvent(pid, 'tool_result', clip(out.content, 4000), { name });
+        if (out.stop) { // a problem only the user can fix: stop and tell them (no wasted work)
+          store.updateProject(pid, { status: 'error' });
+          store.addEvent(pid, 'error', out.content, { fatal: true });
+          return;
+        }
       }
       if (!finished) countStep();
       if (paused || finished) return;
