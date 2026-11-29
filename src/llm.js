@@ -266,7 +266,7 @@ const SKIP_SIG = 'skip_thought_signature_validator';
 // Models that can't look at pictures need plain-text messages ("content must be a string")
 const TEXT_ONLY_PROVIDERS = new Set(['groq', 'deepseek']);
 const textOnlyModels = new Set(); // "provider|model" found to refuse images at run time
-function toOpenAI(system, messages, provider = null, { images = true } = {}) {
+function toOpenAI(system, messages, provider = null, { images = true, gemini = provider === 'gemini' } = {}) {
   const out = system ? [{ role: 'system', content: system }] : [];
   const imgs = [];
   const flush = () => {
@@ -287,7 +287,7 @@ function toOpenAI(system, messages, provider = null, { images = true } = {}) {
       if (m.tool_calls && m.tool_calls.length) {
         msg.tool_calls = m.tool_calls.map((tc, i) => {
           const call = { id: safeId(tc.id), type: 'function', function: { name: tc.name, arguments: JSON.stringify(tc.args || {}) } };
-          if (provider === 'gemini') {
+          if (gemini) {
             const sig = tc.extra && tc.extra.google && tc.extra.google.thought_signature;
             if (sig) call.extra_content = { google: { thought_signature: sig } };
             else if (i === 0) call.extra_content = { google: { thought_signature: SKIP_SIG } };
@@ -319,7 +319,9 @@ async function chatOpenAI(cfg, model, system, messages, tools, maxTokens, provid
   }
 }
 async function chatOpenAIOnce(cfg, model, system, messages, tools, maxTokens, provider, retries, images) {
-  const body = { model, messages: toOpenAI(system, messages, provider, { images }) };
+  // Google's endpoint also through "Custom" (e.g. a second, free Gemini key): it needs the thought signatures too
+  const gemini = provider === 'gemini' || /generativelanguage\.googleapis\.com/i.test(cfg.base_url || '');
+  const body = { model, messages: toOpenAI(system, messages, provider, { images, gemini }) };
   if (tools && tools.length) body.tools = tools.map((t) => ({ type: 'function', function: t }));
   if (maxTokens && provider !== 'openai') body.max_tokens = maxTokens;
   const headers = { 'content-type': 'application/json' };
