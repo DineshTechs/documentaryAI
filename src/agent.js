@@ -542,14 +542,14 @@ async function executeTool(r, p, name, a) {
         }
         if (!res.ok && !/voice reference|voice.*(invalid|not found)|unknown voice|401|403|api key|unauthori|forbidden|credit|balance|insufficient|402|payment/i.test(res.note || '')) {
           // a one-off failure: note it and carry on with the other lines (never leave the rest of the film silent)
-          store.addEvent(p.id, 'error', `Voice for ${l.id} failed: ${String(res.note || '').slice(0, 300)}`);
+          store.addEvent(p.id, 'error', `Voice for ${l.id} failed: ${String(res.note || '').slice(0, 300)}`, { minor: true }); // the agent carries on
           (r.voiceFailed = r.voiceFailed || []).push(l.id);
           out.push(`${l.id}: FAILED (${String(res.note || '').slice(0, 120)})`);
           continue;
         }
         if (!res.ok) {
           const err = String(res.note || 'unknown error');
-          store.addEvent(p.id, 'error', `Voice for ${l.id} failed: ${err.slice(0, 400)}`);
+          store.addEvent(p.id, 'error', `Voice for ${l.id} failed: ${err.slice(0, 400)}`, { minor: true }); // the agent reports it
           const kind = /voice reference|voice.*(invalid|not found)|unknown voice/i.test(err) ? 'the voice chosen in Settings is not accepted'
             : /credit|quota|balance|insufficient|limit|402|payment/i.test(err) ? 'the voice account is out of credit or hit a limit'
             : /401|403|api key|unauthori|forbidden/i.test(err) ? 'the voice API key is missing or wrong'
@@ -772,7 +772,7 @@ async function loop(r) {
     store.addEvent(pid, 'system', `Paused after ${config.AGENT_MAX_STEPS} steps. Press Resume or send "continue".`);
   } catch (e) {
     store.updateProject(pid, { status: 'error' });
-    store.addEvent(pid, 'error', e instanceof llm.LLMError ? e.message : `${e.name}: ${e.message}\n${(e.stack || '').split('\n').slice(1, 6).join('\n')}`);
+    store.addEvent(pid, 'error', e instanceof llm.LLMError ? e.message : `${e.name}: ${e.message}\n${(e.stack || '').split('\n').slice(1, 6).join('\n')}`, { fatal: true });
   }
 }
 
@@ -787,10 +787,10 @@ function manualRender(pid, quality = 'final') {
   const label = quality === 'draft' ? 'draft render' : 'final render';
   store.addEvent(pid, 'system', `Started ${label}`);
   render(r, p, 'film', { quality }, label).then((res) => {
-    if (!res.ok) { store.addEvent(pid, 'error', `Render failed:\n- ${res.errors.join('\n- ')}`); return; }
+    if (!res.ok) { store.addEvent(pid, 'error', `Render failed:\n- ${res.errors.join('\n- ')}`, { fatal: true }); return; }
     if (quality !== 'draft') store.updateProject(pid, { final_video: res.video, final_srt: res.srt });
     store.addEvent(pid, 'system', `Rendered ${res.video} (${res.seconds} s, took ${res.renderSeconds} s)${(res.warnings || []).length ? '\nWarnings: ' + res.warnings.join(' / ') : ''}`);
-  }).catch((e) => store.addEvent(pid, 'error', `Render failed: ${e.message}`)).finally(() => { r.running = false; r.current = null; });
+  }).catch((e) => store.addEvent(pid, 'error', `Render failed: ${e.message}`, { fatal: true })).finally(() => { r.running = false; r.current = null; });
   return true;
 }
 

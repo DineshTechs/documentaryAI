@@ -587,8 +587,11 @@ async function notifyEvent(ev) {
         await send(chat, `🎬 <b>${line} is finished!</b>\n\n${mdToHtml(ev.text, 1500)}`, kb([btn('📝 Metadata', `md:${pid}`), btn('⬆ Upload to YouTube', `up:${pid}`)], appLinkRow(pid)));
         if (p.final_video && fs.existsSync(path.join(rootOf(pid), p.final_video))) await sendFile(chat, path.join(rootOf(pid), p.final_video), `#${pid} ${e(p.title)}`);
       } else if (ev.kind === 'error') {
+        // only errors that stopped the work and need you (retry / resume); the agent handles the minor ones itself
+        if (meta.minor && level !== 'all') continue;
+        if (!meta.fatal && agent.isRunning(pid) && level !== 'all') continue;
         await send(chat, `⚠️ <b>${line}</b>\n<pre>${e(String(ev.text).slice(0, 1200))}</pre>`, kb([btn('▶ Retry / resume', `go:${pid}`), btn('📜 Log', `lg:${pid}`)]));
-      } else if (ev.kind === 'stage') {
+      } else if (ev.kind === 'stage' && level === 'all') {
         await send(chat, `▸ ${line} → <b>${e(ev.text)}</b> stage`);
       } else if (ev.kind === 'system' && String(ev.text).startsWith('Uploaded to YouTube')) {
         await send(chat, `✅ ${line}: ${e(ev.text)}`);

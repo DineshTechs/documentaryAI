@@ -1060,7 +1060,7 @@ async function viewSettings(section = "overview") {
     <section class="spane" data-pane="telegram">
       <h2>Telegram bot</h2><p class="hint">Control everything from your phone and get notified about approvals, finished films and uploads. In Telegram, message <a href="https://t.me/BotFather" target="_blank">@BotFather</a>, send <code>/newbot</code>, and paste the token here.</p>
       <div class="row">${field("tg-token", "Bot token", tg.bot_token, { type: "password", ph: "123456:ABC…" })}${combo("tg-tz", "Your timezone (for /schedule and /calendar)", tg.timezone || browserTz, { ph: "Asia/Kolkata" })}</div>
-      <div class="row"><div><label for="tg-notify">Notifications</label><select id="tg-notify"><option value="important" ${tg.notify !== "all" ? "selected" : ""}>Important: approvals, questions, errors, stages, finished, uploads</option><option value="all" ${tg.notify === "all" ? "selected" : ""}>Everything the agent says</option></select></div>
+      <div class="row"><div><label for="tg-notify">Notifications</label><select id="tg-notify"><option value="important" ${tg.notify !== "all" ? "selected" : ""}>Important: approvals, questions, finished, uploads, and errors that need you to retry</option><option value="all" ${tg.notify === "all" ? "selected" : ""}>Everything the agent says</option></select></div>
         <div><label>&nbsp;</label><label class="check"><input type="checkbox" id="tg-on" ${tg.enabled ? "checked" : ""}> Enable bot</label></div></div>
       <div class="box" id="tg-status" style="margin-top:14px">Loading status…</div>
     </section>
