@@ -205,6 +205,7 @@ const FORMATS = [["16:9", "Long video · 16:9 landscape"], ["9:16", "YouTube Sho
 const formatOptions = (sel) => FORMATS.map(([v, t]) => `<option value="${v}" ${v === sel ? "selected" : ""}>${t}</option>`).join("");
 const LENGTHS_LONG = [[60, "60 s"], [90, "90 s"], [120, "2 min"], [180, "3 min"], [300, "5 min"], [480, "8 min (explainer)"], [600, "10 min"], [720, "12 min"], [900, "15 min"], [1200, "20 min"]];
 const LENGTHS_SHORT = [[20, "20 s"], [30, "30 s"], [45, "45 s"], [60, "60 s"], [90, "90 s"], [120, "2 min"], [180, "3 min (Shorts max)"]];
+const fmtLen = (sec) => (sec >= 120 ? `${Math.round(sec / 6) / 10} minutes` : `${sec} seconds`);
 const lengthOptions = (aspect, sel) => (aspect === "9:16" ? LENGTHS_SHORT : LENGTHS_LONG).map(([v, t]) => `<option value="${v}" ${v === sel ? "selected" : ""}>${t}</option>`).join("");
 
 function newFilmModal(prefill = {}) {
@@ -302,8 +303,21 @@ function renderHeader(p) {
   const acts = $("#p-actions");
   if (p.running) acts.innerHTML = `<button class="danger" id="b-stop">■ Stop</button>`;
   else if (p.status === "awaiting_approval") acts.innerHTML = "";
-  else if (p.status === "done" || p.stage === "done") acts.innerHTML = `<span class="hint" title="To change something, write it to the agent below, e.g. &quot;make the intro shorter&quot;. That restarts it for the change.">✓ Finished · send a message below to change something</span>`;
+  else if (p.status === "done" || p.stage === "done") acts.innerHTML = `<span class="hint" title="To change something, write it to the agent below, e.g. &quot;make the intro shorter&quot;. That restarts it for the change.">✓ Finished</span>
+    <button class="sm" id="b-fixvis" title="Check every narration line against the pictures on screen and replace the ones that don't show what is being said; then render again">🖼 Fix visuals</button>
+    <button class="sm" id="b-longer" title="Expand the script into a longer explainer (chapters, background, why and how), then redo voice, visuals and render">📖 Make it explain more</button>`;
   else acts.innerHTML = `<button class="primary" id="b-start">${p.status === "new" ? "▶ Start agent" : "▶ Resume"}</button>`;
+  const IMPROVE = {
+    "b-fixvis": "Improve the visuals of this film: run review_visuals, and for every line it marks as unrelated or generic find the picture, map or diagram that shows exactly what that line says (search line by line), show it on that line, run review_visuals again until the lines match, then render the draft and the final video again.",
+    "b-longer": `Turn this into a fuller explainer of about ${fmtLen(Math.max(480, p.duration_s || 0))}: expand the script chapter by chapter with the background, the why and how of each key moment, evidence, numbers made easy to picture, and the consequences (no padding). Update beats.md, ask me to approve, then redo the voice for the changed lines, add matching visuals (run review_visuals) and render again.`,
+  };
+  for (const [id, text] of Object.entries(IMPROVE)) {
+    const b = $("#" + id);
+    if (b) b.onclick = (e) => act(e.target, async () => {
+      if (id === "b-longer" && (p.duration_s || 0) < 480) await api(`/api/projects/${p.id}`, { method: "PATCH", body: { duration_s: 480 } });
+      await api(`/api/projects/${p.id}/message`, { method: "POST", body: { text } }); toast("The agent is on it");
+    });
+  }
   const b1 = $("#b-start"), b2 = $("#b-stop");
   if (b1) b1.onclick = (e) => act(e.target, async () => { renderHeader(await api(`/api/projects/${p.id}/start`, { method: "POST" })); });
   if (b2) b2.onclick = (e) => act(e.target, async () => { await api(`/api/projects/${p.id}/stop`, { method: "POST" }); toast("Stopping…"); });

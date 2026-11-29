@@ -31,7 +31,7 @@ const COMMANDS = [
   ['upload', 'Upload to YouTube'], ['ideas', 'Idea board'], ['idea', 'Add idea: /idea Title | notes'],
   ['brainstorm', 'AI ideas: /brainstorm theme'], ['makefilm', 'Film from idea: /makefilm 5'],
   ['plan', 'Release date: /plan 5 2026-12-10'], ['calendar', 'Upcoming releases'],
-  ['model', 'Show/set model: /model anthropic claude-opus-5-5'], ['models', 'Configured AI providers'], ['link', 'Web app address (tunnel)'], ['help', 'All commands'],
+  ['model', 'Show/set model: /model anthropic claude-opus-5-5'], ['models', 'Configured AI providers'], ['fixvisuals', 'Match pictures to every line, re-render'], ['explain', 'Expand into a fuller explainer'], ['link', 'Web app address (tunnel)'], ['help', 'All commands'],
 ];
 
 const HELP = `<b>Documentary Studio bot</b>
@@ -329,6 +329,18 @@ H.say = async (c, a) => {
   await send(c, `📨 Sent to #${pid}: ${e(res)}${wasPending ? ' (treated as a change request for the pending approval)' : ''}`);
 };
 H.resume = async (c, a) => { const pid = resolvePid(c, a.trim() || null); await send(c, `▶ #${pid}: ${e(services.startOrResume(pid))}`); };
+// One-tap improvements for a film (also on finished films)
+const IMPROVE_TXT = {
+  fixvisuals: 'Improve the visuals of this film: run review_visuals, and for every line it marks as unrelated or generic find the picture, map or diagram that shows exactly what that line says (search line by line), show it on that line, run review_visuals again until the lines match, then render the draft and the final video again.',
+  explain: 'Turn this into a fuller explainer of at least 8 minutes: expand the script chapter by chapter with the background, the why and how of each key moment, evidence, numbers made easy to picture, and the consequences (no padding). Update beats.md, ask me to approve, then redo the voice for the changed lines, add matching visuals (run review_visuals) and render again.',
+};
+H.fixvisuals = async (c, a) => { const pid = resolvePid(c, a.trim() || null); agent.sendUserMessage(pid, IMPROVE_TXT.fixvisuals); await send(c, `🖼 #${pid}: fixing the visuals line by line…`); };
+H.explain = async (c, a) => {
+  const pid = resolvePid(c, a.trim() || null);
+  const p = store.getProject(pid);
+  if ((p.duration_s || 0) < 480 && p.aspect !== '9:16') store.updateProject(pid, { duration_s: 480 });
+  agent.sendUserMessage(pid, IMPROVE_TXT.explain); await send(c, `📖 #${pid}: expanding it into a fuller explainer…`);
+};
 H.stop = async (c, a) => { const pid = resolvePid(c, a.trim() || null); agent.stop(pid); await send(c, `■ Stopping #${pid}…`); };
 H.log = async (c, a) => {
   const nums = (a.match(/#?\d+/g) || []).map((x) => +x.replace('#', ''));
