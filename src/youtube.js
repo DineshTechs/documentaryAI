@@ -83,7 +83,44 @@ function disconnect() {
 }
 
 // ---------------------------------------------------------------- metadata
-const ALLOWED = ['title', 'description', 'tags', 'chapters', 'title_options', 'thumbnail_ideas', 'category_id', 'privacy', 'publish_at', 'language', 'thumbnail_path', 'thumbnail_designs', 'pinned_comment', 'hashtags', 'focus_keyword', 'localized'];
+const ALLOWED = ['title', 'description', 'tags', 'chapters', 'title_options', 'thumbnail_ideas', 'category_id', 'privacy', 'publish_at', 'language', 'thumbnail_path', 'thumbnail_designs', 'pinned_comment', 'hashtags', 'focus_keyword', 'localized', 'made_for_kids', 'synthetic_media', 'license', 'embeddable', 'public_stats', 'notify_subscribers', 'playlist_id', 'recording_date'];
+// Upload settings: the film's own choice, else your defaults (Publish tab → "Save as my defaults"), else YouTube's
+const UPLOAD_DEFAULTS = { privacy: 'private', category_id: '27', made_for_kids: false, synthetic_media: false, license: 'youtube',
+  embeddable: true, public_stats: true, notify_subscribers: true, playlist_id: '', recording_date: '' };
+function uploadSettings(m) {
+  const d = { ...UPLOAD_DEFAULTS, ...(store.getSetting('youtube_defaults', {}) || {}) };
+  const out = {};
+  for (const k of Object.keys(UPLOAD_DEFAULTS)) out[k] = m[k] !== undefined && m[k] !== null && m[k] !== '' ? m[k] : d[k];
+  for (const k of ['made_for_kids', 'synthetic_media', 'embeddable', 'public_stats', 'notify_subscribers']) out[k] = out[k] === true || out[k] === 'true' || out[k] === 'yes';
+  return out;
+}
+
+async function playlists() {
+  const r = await fetch('https://www.googleapis.com/youtube/v3/playlists?part=snippet,status&mine=true&maxResults=50', { headers: { authorization: `Bearer ${await accessToken()}` }, signal: AbortSignal.timeout(20000) });
+  if (!r.ok) throw new Error(`Could not load your playlists: ${(await r.text()).slice(0, 200)}`);
+  return ((await r.json()).items || []).map((x) => ({ id: x.id, title: x.snippet.title, privacy: x.status && x.status.privacyStatus }));
+}
+async function addToPlaylist(videoId, playlistId) {
+  const r = await fetch('https://www.googleapis.com/youtube/v3/playlistItems?part=snippet', { method: 'POST',
+    headers: { authorization: `Bearer ${await accessToken()}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ snippet: { playlistId, resourceId: { kind: 'youtube#video', videoId } } }) });
+  if (!r.ok) throw new Error((await r.text()).slice(0, 200));
+}
+
+// Set (or retry) the custom thumbnail of a video that is already on YouTube
+async function retryThumbnail(p, root) {
+  const m = store.getMeta(p.id);
+  if (!m.youtube_id) throw new Error('This film has not been uploaded yet.');
+  if (!m.thumbnail_path || !fs.existsSync(path.join(root, m.thumbnail_path))) throw new Error('Choose a thumbnail first.');
+  try { await uploadThumbnail(m.youtube_id, path.join(root, m.thumbnail_path)); }
+  catch (e) { throw new Error(thumbHelp(e.message)); }
+  store.saveMeta(p.id, { upload_status: String(m.upload_status || 'done').replace(/thumbnail failed[^;)]*(\([^)]*\))?[^;)]*/i, 'thumbnail set') });
+  return { ok: true };
+}
+const thumbHelp = (msg) => /permission|verif|forbidden|403/i.test(msg)
+  ? 'YouTube allows custom thumbnails only on verified channels. Verify your channel once at youtube.com/verify (phone number), wait a few minutes, then press "Set thumbnail on YouTube".'
+  : msg;
+
 function saveMeta(pid, data) {
   const fields = {};
   for (const k of ALLOWED) if (k in data) fields[k] = data[k];
@@ -372,15 +409,18 @@ async function upload(p, root) {
     try { duration = await ff.duration(video); } catch (_) { /* chapters are checked without it */ }
     const lang = seo.uploadLang(p, m, (store.getSetting('channel', {}) || {}).language);
     const fix = seo.prepare(p, m, root, { duration, lang });
-    const status = { privacyStatus: m.privacy || 'private', selfDeclaredMadeForKids: false, containsSyntheticMedia: false, embeddable: true, publicStatsViewable: true, license: 'youtube' };
+    const u = uploadSettings(m);
+    const status = { privacyStatus: u.privacy, selfDeclaredMadeForKids: u.made_for_kids, containsSyntheticMedia: u.synthetic_media,
+      embeddable: u.embeddable, publicStatsViewable: u.public_stats, license: u.license };
     if (m.publish_at) { status.privacyStatus = 'private'; status.publishAt = m.publish_at; }
     const body = { snippet: { title: fix.title, description: fix.description, tags: fix.tags,
-      categoryId: String(m.category_id || '27'), defaultLanguage: lang, defaultAudioLanguage: lang }, status };
+      categoryId: String(u.category_id || '27'), defaultLanguage: lang, defaultAudioLanguage: lang }, status };
     const parts = ['snippet', 'status'];
+    if (u.recording_date) { body.recordingDetails = { recordingDate: new Date(u.recording_date).toISOString() }; parts.push('recordingDetails'); }
     if (Object.keys(fix.localizations).length) { body.localizations = fix.localizations; parts.push('localizations'); }
     store.saveMeta(pid, { seo_applied: fix.fixes });
     const size = fs.statSync(video).size;
-    const init = await fetch(`https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=${parts.join(',')}`, {
+    const init = await fetch(`https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=${parts.join(',')}&notifySubscribers=${u.notify_subscribers}`, {
       method: 'POST', body: JSON.stringify(body),
       headers: { authorization: `Bearer ${await accessToken()}`, 'content-type': 'application/json; charset=UTF-8', 'x-upload-content-type': 'video/mp4', 'x-upload-content-length': String(size) },
     });
@@ -424,7 +464,11 @@ async function upload(p, root) {
     if (caps.translateError) notes.push(`translated captions skipped: ${String(caps.translateError).slice(0, 120)}`);
     if (m.thumbnail_path && fs.existsSync(path.join(root, m.thumbnail_path))) {
       try { await uploadThumbnail(videoId, path.join(root, m.thumbnail_path)); notes.push('thumbnail set'); }
-      catch (e) { notes.push(`thumbnail failed (custom thumbnails need a verified channel): ${e.message}`); }
+      catch (e) { notes.push(/permission|verif|forbidden|403/i.test(e.message) ? 'thumbnail not set: your channel needs verifying at youtube.com/verify, then press "Set thumbnail on YouTube"' : `thumbnail failed: ${e.message}`); }
+    }
+    if (u.playlist_id) {
+      try { await addToPlaylist(videoId, u.playlist_id); notes.push('added to playlist'); }
+      catch (e) { notes.push(`playlist failed: ${String(e.message).slice(0, 120)}`); }
     }
     if (fix.fixes.length) notes.push(`SEO: ${fix.fixes.join(', ')}`);
     if (Object.keys(fix.localizations).length) notes.push(`title also in ${Object.keys(fix.localizations).join(', ')}`);
@@ -455,4 +499,4 @@ async function uploadThumbnail(videoId, file) {
 }
 
 module.exports = { CATEGORIES, REDIRECT_PATH, publicUrl, redirectUri, creds, authUrl, exchangeCode, accessToken, disconnect,
-  saveMeta, generateMetadata, extractThumbnail, startUpload, designThumbnails, langCode, fixSeo, seoReport, captionFiles, parseSrt, analyzeChannel, parseChannelUrl };
+  saveMeta, generateMetadata, extractThumbnail, startUpload, designThumbnails, langCode, fixSeo, seoReport, captionFiles, parseSrt, analyzeChannel, parseChannelUrl, uploadSettings, UPLOAD_DEFAULTS, playlists, retryThumbnail };

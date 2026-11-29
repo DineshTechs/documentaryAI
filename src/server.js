@@ -284,7 +284,15 @@ r.post('/api/projects/:id/upload', async (req, res, { id }) => {
 });
 
 // ---------------------------------------------------------------- metadata + YouTube
-r.get('/api/projects/:id/metadata', (req, res, { id }) => { projectOr404(id); json(res, store.getMeta(Number(id))); });
+r.get('/api/projects/:id/metadata', (req, res, { id }) => { projectOr404(id); const m = store.getMeta(Number(id)); json(res, { ...m, upload: youtube.uploadSettings(m) }); });
+r.get('/api/youtube/playlists', async (req, res) => json(res, await youtube.playlists()));
+r.get('/api/youtube/defaults', (req, res) => json(res, { ...youtube.UPLOAD_DEFAULTS, ...(store.getSetting('youtube_defaults', {}) || {}) }));
+r.put('/api/youtube/defaults', async (req, res) => {
+  const b = await jsonBody(req), d = {};
+  for (const k of Object.keys(youtube.UPLOAD_DEFAULTS)) if (k in b) d[k] = b[k];
+  store.setSetting('youtube_defaults', d); json(res, d);
+});
+r.post('/api/projects/:id/youtube-thumbnail', async (req, res, { id }) => { const p = projectOr404(id); json(res, await youtube.retryThumbnail(p, root(p))); });
 r.put('/api/projects/:id/metadata', async (req, res, { id }) => { projectOr404(id); json(res, youtube.saveMeta(Number(id), await jsonBody(req))); });
 r.post('/api/projects/:id/metadata/generate', async (req, res, { id }) => { const p = projectOr404(id); json(res, await youtube.generateMetadata(p, root(p))); });
 r.post('/api/projects/:id/thumbnail', async (req, res, { id }) => {

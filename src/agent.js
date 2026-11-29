@@ -181,6 +181,11 @@ explanations, beats.md and sources.md descriptions. Quote the narration in the f
 your own words in English.
 ${languageRules(filmLanguage(p))}
 
+## Spelling
+The film's title and topic were typed by the user and may contain typing mistakes (e.g. "who id" for "who is", a misspelled
+name). Never copy a typo into the script, narration, on-screen text, file names or YouTube metadata: always use the correct
+spelling and the person's or place's usual name.
+
 ## Keep working
 Never end a reply by announcing the next step ("Next I'll…", "Now I'll move to…"): do it in the same reply by calling
 the tool. Reply without a tool call ONLY when you need the user's answer, and then ask a clear question. After the user
@@ -265,7 +270,40 @@ function respondApproval(pid, approved, feedback = '', alreadyLogged = false) {
   return 'resumed';
 }
 
-function kickoff(pid) {
+// Typing slips in the title/topic ("who id dhruv rathi") would end up in the narration and on screen:
+// fix spelling and obvious typos once, before the agent starts. Only small corrections are accepted.
+function editDistance(a, b) {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return d[a.length][b.length];
+}
+async function fixTitleTypos(pid) {
+  const p = { ...store.getProject(pid) }; // a copy: the store updates its own object in place
+  if (p.title_checked) return;
+  store.updateProject(pid, { title_checked: true });
+  try {
+    const j = await llm.completeJson(`Fix spelling mistakes and typos in this documentary film title and topic, including wrong words that are clearly typing slips
+(e.g. "who id" → "who is") and misspelled names of real people or places (use their usual spelling). Keep the language, wording and meaning;
+change nothing else. If there is nothing to fix, return them unchanged.
+Title: ${p.title}
+Topic: ${p.topic || p.title}
+Reply as JSON: {"title": "...", "topic": "..."}`, 'You correct typos. Reply with JSON only.', null, null, pid);
+    const upd = {};
+    for (const k of ['title', 'topic']) {
+      const before = String(p[k] || ''), after = String((j && j[k]) || '').trim();
+      if (!before || !after || after === before) continue;
+      if (editDistance(before.toLowerCase(), after.toLowerCase()) <= Math.max(4, Math.round(before.length * 0.25))) upd[k] = after;
+    }
+    if (Object.keys(upd).length) {
+      store.updateProject(pid, upd);
+      store.addEvent(pid, 'system', `Corrected typing mistakes: ${Object.entries(upd).map(([k, v]) => `${k} "${p[k]}" → "${v}"`).join(', ')}`);
+    }
+  } catch (_) { /* no AI available yet: the agent's own rule still applies */ }
+}
+
+async function kickoff(pid) {
+  if (!store.getMessages(Number(pid)).length) await fixTitleTypos(Number(pid));
   const p = store.getProject(pid);
   if (store.getMessages(p.id).length) return start(p.id);
   const earlier = progressReport(p);

@@ -574,6 +574,7 @@ async function tabPublish(el) {
   el.innerHTML = `<div class="spin"></div>`;
   const [m, settings] = await Promise.all([api(`/api/projects/${p.id}/metadata`), api("/api/settings")]);
   const yt = settings.youtube_status;
+  const u = m.upload || {};
   const localDT = (iso) => { if (!iso) return ""; const d = new Date(iso); const z = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}T${z(d.getHours())}:${z(d.getMinutes())}`; };
   el.innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
@@ -586,11 +587,25 @@ async function tabPublish(el) {
     <label>Description</label><textarea id="m-desc" style="min-height:220px">${esc(m.description || "")}</textarea>
     <label>Tags (comma separated)</label><input id="m-tags" value="${esc((m.tags || []).join(", "))}">
     ${(m.chapters || []).length ? `<label>Chapters</label><pre class="live" style="max-height:none">${esc(m.chapters.map((c) => `${c.time} ${c.label}`).join("\n"))}</pre>` : ""}
-    <div class="row"><div><label>Category</label><select id="m-cat">${Object.entries(META.categories).map(([k, v]) => `<option value="${k}" ${k === (m.category_id || "27") ? "selected" : ""}>${v}</option>`).join("")}</select></div>
-      <div><label>Visibility</label><select id="m-priv">${["private", "unlisted", "public"].map((v) => `<option ${v === m.privacy ? "selected" : ""}>${v}</option>`).join("")}</select></div>
-      <div><label>Language</label><input id="m-lang" value="${esc(m.language || "")}" placeholder="auto (from the film)"></div></div>
-    <label>Schedule publish (optional, your local time)</label><input type="datetime-local" id="m-at" value="${localDT(m.publish_at)}">
+    <div class="box upset"><h3 style="margin-top:0">Upload settings</h3>
+    <div class="row"><div><label>Visibility</label><select id="m-priv">${[["private", "Private"], ["unlisted", "Unlisted"], ["public", "Public"]].map(([v, t]) => `<option value="${v}" ${v === u.privacy ? "selected" : ""}>${t}</option>`).join("")}</select></div>
+      <div><label>Schedule publish (your local time)</label><input type="datetime-local" id="m-at" value="${localDT(m.publish_at)}"></div></div>
     <div class="hint">When scheduled, the video uploads as private and YouTube makes it public at that time.</div>
+    <div class="row"><div><label>Audience (required by YouTube)</label><select id="m-kids"><option value="false" ${!u.made_for_kids ? "selected" : ""}>No, it's not made for kids</option><option value="true" ${u.made_for_kids ? "selected" : ""}>Yes, it's made for kids</option></select></div>
+      <div><label>Altered or synthetic content</label><select id="m-synth"><option value="false" ${!u.synthetic_media ? "selected" : ""}>No</option><option value="true" ${u.synthetic_media ? "selected" : ""}>Yes, it contains realistic altered/AI content</option></select></div></div>
+    <div class="hint">Made for kids turns off comments, notifications and personalised ads. Say <b>Yes</b> to altered content if the film shows realistic AI-made people, places or events, uses AI-generated music, or clones someone else's voice. A narrator voice that isn't a real person's, photos from archives, and the app's own music don't need it. Saying Yes doesn't limit reach or earnings.</div>
+    <div class="row"><div><label>Category</label><select id="m-cat">${Object.entries(META.categories).map(([k, v]) => `<option value="${k}" ${k === String(u.category_id || "27") ? "selected" : ""}>${v}</option>`).join("")}</select></div>
+      <div><label>Language</label><input id="m-lang" value="${esc(m.language || "")}" placeholder="auto (from the film)"></div></div>
+    <div class="row"><div><label>Playlist</label><div class="combo"><select id="m-pl"><option value="">(none)</option>${u.playlist_id ? `<option value="${esc(u.playlist_id)}" selected>${esc(u.playlist_id)}</option>` : ""}</select><button type="button" class="sm ghost" id="m-plload" title="Load your playlists">↻</button></div></div>
+      <div><label>Licence</label><select id="m-lic"><option value="youtube" ${u.license !== "creativeCommon" ? "selected" : ""}>Standard YouTube licence</option><option value="creativeCommon" ${u.license === "creativeCommon" ? "selected" : ""}>Creative Commons (attribution)</option></select></div></div>
+    <div class="row"><div><label>Recording date (optional)</label><input type="date" id="m-rec" value="${esc(String(u.recording_date || "").slice(0, 10))}"></div><div></div></div>
+    <div class="checks">
+      <label class="chk"><input type="checkbox" id="m-notify" ${u.notify_subscribers ? "checked" : ""}> Notify subscribers</label>
+      <label class="chk"><input type="checkbox" id="m-embed" ${u.embeddable ? "checked" : ""}> Allow embedding on other sites</label>
+      <label class="chk"><input type="checkbox" id="m-stats" ${u.public_stats ? "checked" : ""}> Show the like count publicly</label></div>
+    <div class="btnrow"><button type="button" class="sm" id="m-defaults">Save these as my defaults for new films</button></div>
+    <div class="hint">YouTube doesn't let apps set comments, age restriction, paid promotion or end screens; set those in YouTube Studio after the upload.</div>
+    </div>
     ${m.pinned_comment || (m.hashtags || []).length ? `<div class="seo-extra">
       ${m.pinned_comment ? `<label>Pinned comment (post it yourself after upload and pin it: questions get people commenting)</label>
         <div class="copyrow"><input id="m-pin" value="${esc(m.pinned_comment)}" readonly><button type="button" class="sm" data-copy="#m-pin">Copy</button></div>` : ""}
@@ -603,7 +618,8 @@ async function tabPublish(el) {
       <div style="width:240px">${m.thumbnail_path ? `<img src="${rawUrl(p.id, m.thumbnail_path)}" style="width:100%;border-radius:8px;border:1px solid var(--line)">` : `<div class="thumb">no thumbnail</div>`}</div>
       <div style="display:flex;flex-direction:column;gap:8px"><div style="display:flex;gap:6px"><input id="t-sec" type="number" step="0.1" min="0" value="3" style="width:90px"><button class="sm" id="t-grab">Grab frame at seconds</button></div>
         <button class="sm" id="t-up">⬆ Upload my own (1280×720 JPG/PNG)</button><input type="file" id="t-file" accept="image/png,image/jpeg" hidden>
-        <div class="hint">Custom thumbnails need a verified YouTube channel.</div></div></div>
+        ${m.youtube_id ? `<button class="sm" id="m-thumbyt" title="Send the selected thumbnail to the video already on YouTube">⬆ Set thumbnail on YouTube</button>` : ""}
+        <div class="hint">Custom thumbnails need a verified YouTube channel: verify once at <a href="https://www.youtube.com/verify" target="_blank" rel="noopener">youtube.com/verify</a>.</div></div></div>
     <hr>
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button id="m-save">Save</button>
       <button class="primary" id="m-upload" ${!p.final_video || !yt.connected ? "disabled" : ""}>⬆ Upload to YouTube</button>
@@ -614,9 +630,24 @@ async function tabPublish(el) {
   $$("[data-copy]", el).forEach((b) => (b.onclick = async () => { const i = $(b.dataset.copy); i.select(); try { await navigator.clipboard.writeText(i.value); } catch (_) { document.execCommand("copy"); } toast("Copied"); }));
   const collect = () => ({ title: $("#m-title").value, description: $("#m-desc").value,
     tags: $("#m-tags").value.split(",").map((s) => s.trim()).filter(Boolean), category_id: $("#m-cat").value,
-    privacy: $("#m-priv").value, language: $("#m-lang").value, publish_at: $("#m-at").value ? new Date($("#m-at").value).toISOString().replace(/\.\d+Z$/, "Z") : "" });
+    privacy: $("#m-priv").value, language: $("#m-lang").value, publish_at: $("#m-at").value ? new Date($("#m-at").value).toISOString().replace(/\.\d+Z$/, "Z") : "",
+    ...uploadOpts() });
+  const uploadOpts = () => ({ category_id: $("#m-cat").value, privacy: $("#m-priv").value, made_for_kids: $("#m-kids").value === "true", synthetic_media: $("#m-synth").value === "true",
+    license: $("#m-lic").value, playlist_id: $("#m-pl").value, recording_date: $("#m-rec").value, notify_subscribers: $("#m-notify").checked,
+    embeddable: $("#m-embed").checked, public_stats: $("#m-stats").checked });
   const save = () => api(`/api/projects/${p.id}/metadata`, { method: "PUT", body: collect() });
   $("#m-save").onclick = (e) => act(e.target, async () => { await save(); toast("Saved"); });
+  $("#m-defaults").onclick = (e) => act(e.target, async () => { await api("/api/youtube/defaults", { method: "PUT", body: uploadOpts() }); toast("Saved as your defaults for new films"); });
+  const loadPl = async (quiet) => {
+    try {
+      const list = await api("/api/youtube/playlists"), sel = $("#m-pl"), cur = sel.value;
+      sel.innerHTML = `<option value="">(none)</option>` + list.map((x) => `<option value="${esc(x.id)}" ${x.id === cur ? "selected" : ""}>${esc(x.title)}${x.privacy && x.privacy !== "public" ? ` (${x.privacy})` : ""}</option>`).join("");
+      if (cur && !list.some((x) => x.id === cur)) sel.add(new Option(cur, cur, true, true));
+    } catch (err) { if (!quiet) toast(err.message); }
+  };
+  $("#m-plload").onclick = (e) => act(e.target, () => loadPl(false));
+  if (yt.connected) loadPl(true);
+  $("#m-thumbyt") && ($("#m-thumbyt").onclick = (e) => act(e.target, async () => { await save(); await api(`/api/projects/${p.id}/youtube-thumbnail`, { method: "POST" }); toast("Thumbnail set on YouTube"); tabPublish(el); }));
   $("#gen").onclick = (e) => act(e.target, async () => { await api(`/api/projects/${p.id}/metadata/generate`, { method: "POST" }); toast("Metadata generated"); tabPublish(el); });
   $("#t-grab").onclick = (e) => act(e.target, async () => { await save(); await api(`/api/projects/${p.id}/thumbnail`, { method: "POST", body: { seconds: +$("#t-sec").value } }); tabPublish(el); });
   $("#t-design").onclick = (e) => act(e.target, async () => { await save(); toast("Designing thumbnails… (about 20 s)"); await api(`/api/projects/${p.id}/thumbnails/design`, { method: "POST" }); tabPublish(el); });

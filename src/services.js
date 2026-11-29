@@ -22,7 +22,7 @@ function createProject(b, autostart = false) {
   fs.mkdirSync(path.join(agent.projectRoot(p), 'uploads'), { recursive: true });
   store.addEvent(p.id, 'system', 'Film created');
   if (b.idea_id) store.updateIdea(b.idea_id, { project_id: p.id, status: 'production' });
-  if (autostart) agent.kickoff(p.id);
+  if (autostart) agent.kickoff(p.id).catch((e) => store.addEvent(p.id, 'error', `Could not start: ${e.message}`));
   return store.getProject(p.id);
 }
 
@@ -32,7 +32,7 @@ function startOrResume(pid) {
   if (p.status === 'awaiting_approval') throw new Error('Waiting for your approval - approve or request changes first.');
   if (agent.isRunning(pid)) return 'already running';
   if (p.status === 'done' || p.stage === 'done') throw new Error('This film is finished. To change something, send the agent a message describing the change (for example "make the intro shorter").');
-  if (!store.getMessages(p.id).length) { agent.kickoff(p.id); return 'started'; }
+  if (!store.getMessages(p.id).length) { agent.kickoff(p.id).catch((e) => store.addEvent(p.id, 'error', `Could not start: ${e.message}`)); return 'started'; }
   store.addMessage(p.id, { role: 'user', text: 'Continue where you left off.' });
   store.addEvent(p.id, 'user', 'Continue');
   agent.start(p.id);
