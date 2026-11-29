@@ -15,13 +15,22 @@ in `film.json`. The renderer turns it into a 1080p MP4 with captions, chapters a
    - **Ask for approval** (`request_approval`) with the hook, the beat table, and the runtime estimate. Show files
      `beats.md` and `script.md`.
 2. **Voice** (`set_stage voice`)
-   - Put the approved lines into `film.json` `narration` (ids `l1`, `l2`, …). Call `tts_generate` for all lines.
+   - Put the approved lines into `film.json` `narration` (ids `l1`, `l2`, …), with `"hook": true` on the opening
+     hook and each re-hook. Call `tts_generate` for all lines.
    - If the user uploaded a recording (uploads/), use `split_audio` or ask them how it maps to lines.
 3. **Images** (`set_stage images`)
    - `commons_search` for each visual. Use real historical images of real people and places. Only freely
      licensed files can be downloaded; credits are recorded automatically in `credits.md`.
    - Use the user's own uploads when they fit.
    - Never present invented or AI-made images as real archive photos of real people or events.
+   - **Plenty of pictures**: plan a new image or clip every 6–10 s of film (Shorts: every 3–5 s), e.g. 15–20 for a
+     2½-minute film. When Commons has too few good ones, use `openverse_search` / `openverse_download` (openly
+     licensed photos from Flickr, museums and archives).
+   - **Moving footage (b-roll)**: with `stock_video_search` / `stock_video_download` get 3–6 short real clips of
+     generic scenes the story mentions: the sky, the sea, a desert, a city street, old machines, a crowd, fire,
+     rain, a road at night. Never use stock footage to show a specific historic event or a real person (that would
+     mislead viewers); use archive photos for those.
+
 4. **Scene** (`set_stage scene`)
    - Only start this after the Images stage: list `images/` first and plan each scene around a real image.
    - Write `film.json` (reference below). Most scenes should show a photo, document or map from `images/`
@@ -46,6 +55,10 @@ Keep the user informed with short messages. Never skip the three approvals: beat
 Viewers decide in the first 3 seconds and leave the moment nothing new happens. `check_film` measures this.
 - **Hook in the first 3 seconds**: start talking within the first second, on the most surprising fact, question or
   image (cold open). No "In this video…", no logo or title card first (especially in Shorts).
+- **Mark the hooks**: the first line, and every line that re-hooks the viewer (a surprising fact, a question, a
+  tease of what's coming), gets `"hook": true` in `narration`. Re-hook at least every 60–90 s (Shorts: every 20–30 s):
+  "But that wasn't the strangest part…", "Three days later, everything changed.", "So why did nobody believe them?"
+  `check_film` warns about long stretches without one. Never open with a greeting or "In this video…".
 - **Open loop early** (by ~20% of the film): promise something the viewer only gets later ("And the strangest
   part? That came 12 seconds later."). Pay it off. Add a second, smaller loop in the middle of longer films.
 - **Pattern interrupts**: change something on screen every 3–6 s (Shorts: every 2–4 s): a new photo, a zoom to a
@@ -70,8 +83,18 @@ Viewers decide in the first 3 seconds and leave the moment nothing new happens. 
 - Build the board up over the scene: elements enter on the narration line that mentions them (`"at": "l3"`).
 - Use **red string** to connect people, places and events (cork look). Use **highlight** to point at a detail.
   Use **stamps** sparingly, for big reveals only.
-- Use **maps** (a map image as the scene background) with `marker` and `route` for geography.
-- Use `title` cards for chapter breaks, and for the film title only after the hook.
+- **Maps**: whenever the story moves between places, show a `map` element: it draws the real countries,
+  highlights the ones you name, pops in each place on its narration line and draws the route between them. One map
+  scene per journey or region is worth more than a paragraph of narration.
+- **Video clips** keep eyes on screen: use b-roll as a full-screen scene background (`{"video": "videos/x.mp4",
+  "tone": "sepia"}`) behind a title, counter, labels or the narration, or as a framed `clip` element on the board
+  next to photos. Grade it to the look (`tone`: sepia / bw / faded / warm / cool / dark) so it matches the photos.
+  Use 1 clip every 20–40 s; never stock footage for a specific real event or person.
+- **Photo montage**: in longer scenes show 2–3 photos one after another (each entering on its narration line,
+  the camera moving to each) rather than one photo for 15 seconds.
+- Use `title` cards for chapter breaks, and for the film title only after the hook. Scenes with a `chapter` get an
+  automatic "CHAPTER 2 · …" card; long films also get a thin progress bar at the bottom (`"progress": false` turns
+  it off, `"chapterCards": false` the cards).
 - **Photos move**: every photo slowly zooms or pans inside its frame by default (`motion: "auto"`). When the
   narration names a detail in a photo, zoom to it: `"motion": {"to": {"zoom": 2.2, "x": 0.6, "y": 0.4}, "at": "l3"}`
   (x/y = the point in the photo), often with a `highlight` around it. Use `"motion": "none"` for maps and documents
@@ -119,7 +142,10 @@ Viewers decide in the first 3 seconds and leave the moment nothing new happens. 
 }
 ```
 
-**Film fields**: `look` (documentary | archive | blueprint | night | studio), `aspect` (16:9 | 9:16 for Shorts |
+**Narration lines**: `{"id": "l1", "text": "…", "hook": true}`: `hook` marks the opening hook and every re-hook.
+
+**Film fields**: `progress` (thin progress bar; default on for 16:9 films over 90 s), `chapterCards` (default true),
+`videoTone` (default `tone` for all video clips), `look` (documentary | archive | blueprint | night | studio), `aspect` (16:9 | 9:16 for Shorts |
 1:1 | 4:5), `captions` (default true), `letterbox`, `fps` (default 30), `lineGap` (seconds between lines, default
 0.3), `drift` (handheld camera amount, default 0.35, 0 = off), `music`: the user's uploaded track `{"file": "uploads/track.mp3", "volume": 0.2}` (check `list_files uploads`; never
 invent a file name), or generated background music `{"mood": "wonder"}`. Moods: `wonder` (discovery, inventions),
@@ -137,8 +163,10 @@ automatically. `captions`: `"animated"` (default) or `"classic"`, or `{"style": 
   narration, plus `lead` (silence before, default 0.25 s, first scene 0.6 s) and `pad` (after, default 0.6 s).
   `duration` sets a minimum length (scenes without lines default to 4 s).
 - `chapter`: a YouTube chapter title starting at this scene. Use 3+ chapters, each at least 10 s apart.
-- `background`: `cork`, `paper`, `blueprint`, `night`, `studio`, `black`, a colour `"#1a1a1a"`, or an image
-  `{"image": "images/map.jpg", "tone": "sepia", "scale": 1, "opacity": 1}`.
+- `background`: `cork`, `paper`, `blueprint`, `night`, `studio`, `black`, a colour `"#1a1a1a"`, an image
+  `{"image": "images/map.jpg", "tone": "sepia", "scale": 1, "opacity": 1}`, or a video clip
+  `{"video": "videos/dunes.mp4", "start": 2, "tone": "faded", "speed": 1, "opacity": 1}` (plays during the scene,
+  loops if shorter; `start` = second of the clip to begin at).
 - `transition` (how this scene starts): `cut` (default), `fade` / `dip` (through black), `flash` (white flash).
   The first scene fades in and the last fades out automatically.
 - `camera`: keyframes `[{ "at", "x", "y", "zoom", "rotate", "ease" }]`. `x`, `y` = point at the frame centre;
@@ -170,6 +198,8 @@ none. Optional `"exit": {"at": "end-1", "fx": "fade"}`.
 | `text` | free text: `text`, `x`, `y`, `size` (fraction of height, default 0.05), `font` (display / serif / headline / type / hand / sans), `color`, `bold`, `align`, `w` |
 | `cta` | comment question card near the end: `text` (the question), `sub` (default "Answer in the comments"), `x`, `y`, `size` |
 | `endcard` | full-frame end screen for long videos: `text` ("Next: …" tease), `sub`; draws dashed spaces where YouTube's end-screen video and subscribe buttons go; put it in its own last scene of 8–12 s |
+| `clip` | framed video clip on the board: `src` ("videos/x.mp4"), `x`, `y`, `w`, `rotate`, `start` (second of the clip), `tone` (none / sepia / bw / faded / warm / cool / dark), `speed`, `aspect` (default 16/9), `frame` (white / dark / none) |
+| `map` | a real map: `x`, `y`, `w`, `aspect` (default 1.6), `highlight` (country names or codes: ["India", "PAK"]), `places` [{"name": "Kitty Hawk", "lon": -75.67, "lat": 36.02, "at": "l3"}], `route` {"points": ["Dayton", "Kitty Hawk"] (place names or [lon, lat]), "at": "l4", "dur": 2.5}, optional `center` [lon, lat] + `span` (degrees wide) or `bounds` [[west, south], [east, north]] (by default it fits the places, route and highlighted countries), `labelLanguage` ("hi" = Hindi country names), `frame` (none) |
 | `counter` | animated number: `from`, `to`, `prefix` (text BEFORE the number, e.g. "$"; never the number itself), `suffix` (e.g. " feet"), `decimals`, `label`, `x`, `y`, `size` (fraction of height, default 0.12) |
 
 Elements are drawn in list order (later = on top). Every element can have `opacity`.

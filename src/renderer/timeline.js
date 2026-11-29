@@ -67,6 +67,15 @@ function retentionWarnings(scenes, total, vertical) {
     for (const el of sc.elements || []) {
       try { events.push(sc.start + sc.resolveAt(el.enter && el.enter.at != null ? el.enter.at : 0)); } catch (_) { /* bad at: reported elsewhere */ }
     }
+    for (const el of sc.elements || []) {
+      if (el.type !== 'map') continue;
+      for (const pl of el.places || []) { try { events.push(sc.start + sc.resolveAt(pl.at ?? 0.3)); } catch (_) { /* */ } }
+      if (el.route) { try { const r0 = sc.resolveAt(el.route.at ?? 0.6); for (let k = 0; k <= (el.route.dur || 2.5); k += 2) events.push(sc.start + r0 + k); } catch (_) { /* */ } }
+    }
+    // moving footage keeps the eye busy: count it as a change every 3 s while it plays
+    if ((sc.background && sc.background.video) || (sc.elements || []).some((el) => el.type === 'clip')) {
+      for (let k = 3; k < sc.dur; k += 3) events.push(sc.start + k);
+    }
     const cam = Array.isArray(sc.camera) ? sc.camera : sc.camera && Array.isArray(sc.camera.keys) ? sc.camera.keys : [];
     cam.slice(1).forEach((k) => { try { events.push(sc.start + sc.resolveAt(k.at ?? k.t ?? 0)); } catch (_) { /* */ } });
   }
@@ -157,6 +166,11 @@ function makeResolver(scene) {
 async function buildTimeline(dir, opts = {}) {
   const film = readFilm(dir);
   const errors = [], warnings = [];
+  if ((film.scenes || []).some((sc) => (sc.elements || []).some((el) => el.type === 'map'))) {
+    const geo = require('./geo');
+    await geo.load();
+    if (!geo.status().ready) warnings.push(`Maps: the country outlines could not be downloaded (${geo.status().error || 'unknown error'}), so maps show only the grid, places and routes. They are fetched once from GitHub; check the connection and render again.`);
+  }
   const look = LOOKS[film.look] ? film.look : 'documentary';
   if (film.look && !LOOKS[film.look]) warnings.push(`Unknown look "${film.look}", using documentary. Looks: ${Object.keys(LOOKS).join(', ')}`);
   const [W, H] = opts.size || SIZES[film.aspect] || (Array.isArray(film.size) ? film.size : SIZES['16:9']);
@@ -203,6 +217,8 @@ async function buildTimeline(dir, opts = {}) {
       warnings.push(`Scene ${id}: background "${sc.background}" unknown; use ${[...BACKGROUNDS].join('/')}, a #color, or {"image": "images/x.jpg"}.`);
     if (sc.background && typeof sc.background === 'object' && sc.background.image && !fs.existsSync(path.join(dir, sc.background.image)))
       errors.push(`Scene ${id}: background image ${sc.background.image} not found.`);
+    if (sc.background && typeof sc.background === 'object' && sc.background.video && !fs.existsSync(path.join(dir, sc.background.video)))
+      errors.push(`Scene ${id}: background video ${sc.background.video} not found.`);
     if (sc.transition && !TRANSITIONS.has(sc.transition)) warnings.push(`Scene ${id}: transition "${sc.transition}" unknown (cut, fade, dip, flash).`);
     const ids = new Set();
     (sc.elements || []).forEach((el, k) => {
@@ -212,7 +228,13 @@ async function buildTimeline(dir, opts = {}) {
       if (!ALL_TYPES.has(el.type)) errors.push(`Scene ${id}, element ${el.id}: unknown type "${el.type}". Types: ${[...ALL_TYPES].join(', ')}.`);
       if (SPRITE_TYPES.has(el.type) && !(el.w > 0)) el.w = el.type === 'stamp' ? 0.22 : 0.28;
       if (['photo'].includes(el.type) && !el.src) errors.push(`Scene ${id}, element ${el.id}: photo needs "src".`);
-      if (el.src && !fs.existsSync(path.join(dir, el.src))) errors.push(`Scene ${id}, element ${el.id}: image ${el.src} not found.`);
+      if (el.type === 'map') {
+        for (const pl of el.places || []) if (!pl || !isFinite(pl.lon) || !isFinite(pl.lat)) errors.push(`Scene ${id}, element ${el.id}: every map place needs "lon" and "lat" numbers (e.g. {"name": "Delhi", "lon": 77.2, "lat": 28.6}).`);
+        const unknown = [].concat(el.highlight || []).filter((n) => require('./geo').status().ready && !require('./geo').findCountry(n));
+        if (unknown.length) warnings.push(`Scene ${id}, element ${el.id}: country not found on the map: ${unknown.join(', ')} (use the English name, e.g. "India", or the 3-letter code "IND").`);
+      }
+      if (el.type === 'clip' && !el.src) errors.push(`Scene ${id}, element ${el.id}: clip needs "src" (a video in videos/).`);
+      if (el.src && !fs.existsSync(path.join(dir, el.src))) errors.push(`Scene ${id}, element ${el.id}: ${el.type === 'clip' ? 'video' : 'image'} ${el.src} not found.`);
       if (['photo', 'clipping', 'document', 'note', 'stamp', 'text', 'label', 'marker', 'counter'].includes(el.type)) {
         if (el.x == null) el.x = 0.5;
         if (el.y == null) el.y = 0.5;
@@ -246,6 +268,38 @@ async function buildTimeline(dir, opts = {}) {
     if (film.noPhotos) errors.pop();
   } else if (unusedImgs.length) {
     warnings.push(`Images downloaded but not used: ${unusedImgs.join(', ')}.`);
+  }
+  // Visual variety: how often a different picture appears (photos, image backgrounds, video clips)
+  const visuals = new Set();
+  for (const sc of film.scenes || []) {
+    const bg = sc.background && typeof sc.background === 'object' ? sc.background : {};
+    if (bg.image) visuals.add(bg.image);
+    if (bg.video) visuals.add(`${bg.video}@${bg.start || 0}`);
+    for (const el of sc.elements || []) {
+      if (el.src) visuals.add(el.type === 'clip' ? `${el.src}@${el.start || 0}` : el.src);
+      if (el.type === 'map') visuals.add(`map:${sc.id || ''}:${el.id}`);
+    }
+  }
+  const vertical0 = H > W;
+  if (!film.noPhotos && t > 20) {
+    const every = t / Math.max(1, visuals.size), target = vertical0 ? 5 : 10;
+    if (every > target) warnings.push(`Visual variety: ${visuals.size} different image(s)/clip(s) for ${Math.round(t)} s, one new picture every ${every.toFixed(0)} s. Viewers stay when the picture keeps changing: aim for a new image or clip every ${vertical0 ? '3-5' : '6-10'} s (about ${Math.ceil(t / (vertical0 ? 4 : 8))} for this film). Find more with commons_search, openverse_search and stock_video_search, and show 2-3 photos per scene, each entering on its narration line.`);
+  }
+  // Re-hooks: lines marked "hook": true (a surprising fact, a question, "but that's not the strangest part…")
+  const hookTimes = [];
+  for (const sc of scenes) for (const l of sc.lines || []) if ((narration.find((n) => n.id === l.id) || {}).hook) hookTimes.push(sc.start + l.start);
+  if (narration.length >= 3 && t > 45) {
+    const firstLine = scenes.find((sc) => (sc.lines || []).length);
+    const firstStart = firstLine ? firstLine.start + firstLine.lines[0].start : 0;
+    if (!hookTimes.length) warnings.push('Hooks: no narration line is marked "hook": true. Open with the most surprising fact or question (first line), and re-hook every 60-90 s; mark those lines with "hook": true.');
+    else {
+      if (hookTimes[0] - firstStart > 6) warnings.push(`Hooks: the first hook comes at ${hookTimes[0].toFixed(0)} s. The first line must hook the viewer (a surprising fact or a question): most people decide in the first 5 seconds.`);
+      const marks = [...hookTimes, t];
+      for (let i = 1; i < marks.length; i++) {
+        const gap = marks[i] - marks[i - 1];
+        if (gap > (vertical0 ? 30 : 100) && (i < marks.length - 1 || gap > 140)) { warnings.push(`Hooks: no re-hook from ${marks[i - 1].toFixed(0)} s to ${marks[i].toFixed(0)} s (${gap.toFixed(0)} s). Add a line that opens a new question or teases what's coming ("But the strangest part was still to come…") and mark it "hook": true.`); break; }
+      }
+    }
   }
   if (imgs.length && (film.scenes || []).length >= 4 && photoScenes / film.scenes.length < 0.5 && !film.noPhotos)
     warnings.push(`Only ${photoScenes} of ${film.scenes.length} scenes show a real image. Aim for a photo, document or map in most scenes.`);

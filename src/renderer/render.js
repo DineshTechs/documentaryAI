@@ -12,6 +12,8 @@ const fonts = require('./fonts');
 const { getLook, tileCanvas, vignetteCanvas, boardCanvas, grainFrame, BOARD } = require('./looks');
 const E = require('./elements');
 const { buildTimeline } = require('./timeline');
+const video = require('./video');
+const geo = require('./geo');
 const { buildAudio, captionCues, writeSrt } = require('./audio');
 const { clamp, lerp, ease, noise1, wrap, fmtTime } = require('./util');
 const config = require('../config');
@@ -86,8 +88,27 @@ async function prepareScene(tl, sc, F) {
   const bgKind = typeof bg === 'string' ? bg : 'black';
   const tile = tileCanvas(bgKind);
   const g0 = createCanvas(4, 4).getContext('2d');
+  // video clips: a canvas per "clip" element (with an optional white or dark frame); frames arrive each tick
+  const clips = new Map();
+  for (const el of sc.elements || []) {
+    if (el.type !== 'clip') continue;
+    const vw = Math.max(2, Math.round(F.W * (el.w || 0.5) / 2) * 2), vh = Math.max(2, Math.round(vw * (el.aspect ? 1 / el.aspect : 9 / 16) / 2) * 2);
+    const pad = el.frame === 'none' ? 0 : Math.round(vw * 0.025);
+    const c = createCanvas(vw + pad * 2, vh + pad * 2);
+    clips.set(el.id, { canvas: c, g: c.getContext('2d'), pad, frame: el.frame || 'white' });
+  }
+  // maps: the base picture once per scene; places and routes are drawn on a copy every frame
+  const maps = new Map();
+  for (const el of sc.elements || []) {
+    if (el.type !== 'map') continue;
+    await geo.load();
+    const base = geo.buildMap(el, Math.max(64, Math.round((el.w || 0.6) * F.W * maxZoom)), F.look);
+    const comp = createCanvas(base.canvas.width, base.canvas.height);
+    maps.set(el.id, { base, comp, g: comp.getContext('2d') });
+  }
+  const bgVideo = sc.background && typeof sc.background === 'object' && sc.background.video ? sc.background : null;
   return {
-    keys, sprites, bgImage, bgTone,
+    keys, sprites, bgImage, bgTone, clips, maps, bgVideo, videoFrames: new Map(),
     pattern: g0.createPattern(tile, 'repeat'),
     board: boardCanvas(bgKind, F.W, F.H),
     drift: (sc.camera && sc.camera.drift != null) ? sc.camera.drift : (tl.film.drift ?? 0.35),
@@ -136,6 +157,15 @@ function drawFrame(g, tl, sc, ts, F, prep, cues) {
     g.drawImage(im, W / 2 - iw / 2 + (bgo.offsetX || 0) * W, H / 2 - ih / 2 + (bgo.offsetY || 0) * H, iw, ih);
     g.globalAlpha = 1;
   }
+  const vbg = prep.bgVideo && prep.videoFrames.get('bg');
+  if (vbg) {
+    const bgo = prep.bgVideo;
+    const cover = Math.max((W * 1.12) / vbg.width, (H * 1.12) / vbg.height) * (bgo.scale || 1);
+    const iw = vbg.width * cover, ih = vbg.height * cover;
+    g.globalAlpha = bgo.opacity ?? 1;
+    g.drawImage(vbg, W / 2 - iw / 2 + (bgo.offsetX || 0) * W, H / 2 - ih / 2 + (bgo.offsetY || 0) * H, iw, ih);
+    g.globalAlpha = 1;
+  }
 
   // elements
   // depth parallax: photos and stamps sit a little above the board, so camera moves shift them a bit more
@@ -157,7 +187,23 @@ function drawFrame(g, tl, sc, ts, F, prep, cues) {
     const st = E.animState(el, ts, sc.dur, sc.resolveAt);
     const o = shift(el), moved = o.x || o.y;
     if (moved) { g.save(); g.translate(o.x, o.y); }
-    if (E.SPRITE_TYPES.has(el.type)) {
+    if (el.type === 'map') {
+      const m = prep.maps.get(el.id);
+      if (m && st.p > 0 && st.q > 0) {
+        m.g.clearRect(0, 0, m.comp.width, m.comp.height);
+        m.g.drawImage(m.base.canvas, 0, 0);
+        geo.drawOverlay(m.g, el, m.base, ts, sc.resolveAt, look);
+        E.drawSprite(g, el, { canvas: m.comp, cw: m.comp.width }, F, st, ctx);
+      }
+    } else if (el.type === 'clip') {
+      const fr = prep.videoFrames.get(el.id), c = prep.clips.get(el.id);
+      if (fr && c) {
+        c.g.clearRect(0, 0, c.canvas.width, c.canvas.height);
+        if (c.pad) { c.g.fillStyle = c.frame === 'dark' ? '#111' : '#f4f1ea'; c.g.fillRect(0, 0, c.canvas.width, c.canvas.height); }
+        c.g.drawImage(fr, c.pad, c.pad, c.canvas.width - c.pad * 2, c.canvas.height - c.pad * 2);
+        E.drawSprite(g, el, { canvas: c.canvas, cw: c.canvas.width }, F, st, ctx);
+      }
+    } else if (E.SPRITE_TYPES.has(el.type)) {
       const spr = prep.sprites.get(el.id);
       if (spr) E.drawSprite(g, el, spr, F, st, ctx);
     } else {
@@ -180,6 +226,10 @@ function drawFrame(g, tl, sc, ts, F, prep, cues) {
     g.fillStyle = '#000'; g.fillRect(0, 0, W, bar); g.fillRect(0, H - bar, W, bar);
   }
 
+  // chapter card and progress bar (screen space): viewers see where they are and that something new begins
+  drawChapterCard(g, tl, sc, ts, F);
+  drawProgress(g, tl, tg, F);
+
   // captions
   if (tl.captions && cues) {
     if (tl.captionStyle === 'animated') {
@@ -200,6 +250,61 @@ function drawFrame(g, tl, sc, ts, F, prep, cues) {
   if (fadeOutDur && ts > sc.dur - fadeOutDur) black = Math.max(black, ease('inOut', (ts - (sc.dur - fadeOutDur)) / fadeOutDur));
   if (black > 0) { g.globalAlpha = clamp(black); g.fillStyle = '#000'; g.fillRect(0, 0, W, H); g.globalAlpha = 1; }
   if (sc.transition === 'flash' && prev && ts < 0.3) { g.globalAlpha = 1 - ts / 0.3; g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); g.globalAlpha = 1; }
+}
+
+// ---- chapters and progress
+function chapterList(tl) {
+  if (!tl._chapters) tl._chapters = tl.scenes.filter((s) => s.chapter).map((s, i) => ({ n: i + 1, t: s.start, title: s.chapter, id: s.id }));
+  return tl._chapters;
+}
+function showProgress(tl) {
+  const v = tl.film.progress;
+  if (v === false || v === 'off') return false;
+  if (v === true || v === 'on') return true;
+  return tl.W > tl.H && tl.total > 90; // auto: long films, not Shorts
+}
+function drawProgress(g, tl, tg, F) {
+  if (!showProgress(tl)) return;
+  const { W, H, look } = F;
+  const h = Math.max(3, Math.round(H * 0.006));
+  const y = H - h - (tl.letterbox ? 0 : 0);
+  const k = clamp(tg / tl.total);
+  g.save();
+  g.fillStyle = 'rgba(255,255,255,0.16)'; g.fillRect(0, y, W, h);
+  g.fillStyle = look.accent || '#c8442f'; g.fillRect(0, y, W * k, h);
+  // chapter marks
+  g.fillStyle = 'rgba(0,0,0,0.65)';
+  for (const c of chapterList(tl)) if (c.t > 0.5) g.fillRect(Math.round(W * c.t / tl.total) - 1, y, 2, h);
+  g.restore();
+}
+function drawChapterCard(g, tl, sc, ts, F) {
+  if (!sc.chapter || tl.film.chapterCards === false) return;
+  const t0 = 0.35, t1 = Math.min(sc.dur - 0.3, 3.6);
+  if (ts < t0 || ts > t1) return;
+  const { W, H, look } = F;
+  const kin = ease('out', clamp((ts - t0) / 0.4)), kout = ease('in', clamp((t1 - ts) / 0.35));
+  const k = Math.min(kin, kout);
+  const ch = chapterList(tl).find((c) => c.id === sc.id);
+  const px = Math.round(Math.min(W, H) * 0.048), small = Math.round(px * 0.5);
+  const vertical = H > W;
+  const x = W * (vertical ? 0.07 : 0.05) - (1 - k) * W * 0.12, y = H * (vertical ? 0.12 : 0.1) + (tl.letterbox ? H * 0.06 : 0);
+  g.save();
+  g.globalAlpha = k;
+  g.font = fonts.font('display', px, '700');
+  const title = String(sc.chapter).toUpperCase();
+  const tw = Math.min(W * 0.8, g.measureText(title).width);
+  g.fillStyle = 'rgba(0,0,0,0.62)';
+  g.fillRect(x - px * 0.5, y - small * 1.6, tw + px * 1.2, px * 1.25 + small * 1.9);
+  g.fillStyle = look.accent || '#c8442f';
+  g.fillRect(x - px * 0.5, y - small * 1.6, Math.max(4, px * 0.14), px * 1.25 + small * 1.9);
+  g.textBaseline = 'alphabetic'; g.textAlign = 'left';
+  g.font = fonts.font('sans', small, '700');
+  g.fillStyle = look.accent || '#c8442f';
+  g.fillText(`CHAPTER ${ch ? ch.n : ''}`.trim(), x, y - small * 0.25);
+  g.font = fonts.font('display', px, '700');
+  g.fillStyle = '#fff';
+  g.fillText(title, x, y + px * 0.95, W * 0.8);
+  g.restore();
 }
 
 // ---- animated captions: short groups of words, the spoken word lit up (style used by most Shorts/Reels)
@@ -348,10 +453,12 @@ function sceneFrames(tl) {
 function sceneHash(tl, sc, F, extra) {
   const next = tl.scenes[sc.index + 1];
   const mt = (sc.elements || []).filter((e) => e.src).map((e) => { try { return fs.statSync(path.join(tl.dir, e.src)).mtimeMs; } catch (_) { return 0; } });
-  if (sc.background && sc.background.image) { try { mt.push(fs.statSync(path.join(tl.dir, sc.background.image)).mtimeMs); } catch (_) { /* */ } }
+  for (const f of [sc.background && sc.background.image, sc.background && sc.background.video]) { if (f) { try { mt.push(fs.statSync(path.join(tl.dir, f)).mtimeMs); } catch (_) { /* */ } } }
   const data = JSON.stringify({
-    v: 3, sc: { ...sc, resolveAt: undefined, frames: undefined }, look: tl.look, W: F.W, H: F.H, fps: tl.fps,
+    v: 4, sc: { ...sc, resolveAt: undefined, frames: undefined }, look: tl.look, W: F.W, H: F.H, fps: tl.fps,
     cap: `${tl.captions}:${tl.captionStyle}:${tl.captionColor}`, lb: tl.letterbox, drift: tl.film.drift, nextT: next ? next.transition : 'END', mt, extra,
+    // the progress bar depends on the whole film's length and chapters; chapter cards on the chapter number
+    prog: showProgress(tl) ? [tl.total.toFixed(2), chapterList(tl).map((c) => c.t.toFixed(2))] : 0, chn: sc.chapter ? chapterList(tl).findIndex((c) => c.id === sc.id) : -1, cc: tl.film.chapterCards,
   });
   return crypto.createHash('sha1').update(data).digest('hex').slice(0, 12);
 }
@@ -384,15 +491,17 @@ async function renderRange(tl, { from = 0, to = Infinity, scale = 1, outFile, pr
     const prep = await prepareScene(tl, sc, F);
     const tmp = seg + '.part.mp4';
     const enc = encoder(tmp, F.W, F.H, tl.fps, { preset, crf });
+    const vids = video.sceneVideos(tl, sc, F).length ? video.openScene(tl, sc, F, (a - sc.f0) / tl.fps) : null;
     try {
       for (let f = a; f < b; f++) {
+        if (vids) { await vids.advance(); prep.videoFrames = vids.frames; }
         drawFrame(g, tl, sc, (f - sc.f0) / tl.fps, F, prep, cues);
         await enc.write(Buffer.from(canvas.data()));
         done++;
         if (onProgress && (done % 15 === 0 || done === need)) onProgress(done, need, `scene ${sc.id}`);
       }
       await enc.end();
-    } catch (e) { enc.kill(); throw e; }
+    } catch (e) { enc.kill(); throw e; } finally { if (vids) vids.close(); }
     fs.renameSync(tmp, seg);
     segFiles.push(seg);
   }
@@ -484,6 +593,7 @@ async function renderStills(dir, times, { scale = 0.5 } = {}) {
       ts = t - sc.start;
     }
     if (!preps.has(sc.id)) preps.set(sc.id, await prepareScene(tl, sc, F));
+    preps.get(sc.id).videoFrames = await video.stillFrames(tl, sc, F, ts);
     drawFrame(g, tl, sc, ts, F, preps.get(sc.id), cues);
     const name = `still_${sc.id}_${(sc.start + ts).toFixed(1)}s.png`;
     fs.writeFileSync(path.join(outDir, name), await canvas.encode('png'));
@@ -512,6 +622,7 @@ async function contactSheet(dir, { count = 12, cols = 4 } = {}) {
     const t = (tl.total * (i + 0.5)) / count;
     const sc = tl.scenes.find((s) => t >= s.start && t < s.start + s.dur) || tl.scenes[tl.scenes.length - 1];
     if (!preps.has(sc.id)) preps.set(sc.id, await prepareScene(tl, sc, F));
+    preps.get(sc.id).videoFrames = await video.stillFrames(tl, sc, F, t - sc.start);
     drawFrame(g, tl, sc, t - sc.start, F, preps.get(sc.id), cues);
     const x = gap + (i % cols) * (F.W + gap), y = gap + Math.floor(i / cols) * (F.H + label + gap);
     sg.drawImage(frame, x, y);

@@ -9,6 +9,7 @@ const eta = require('./eta');
 const youtube = require('./youtube');
 const tts = require('./tts');
 const research = require('./research');
+const media = require('./media');
 const ff = require('./renderer/ffmpeg');
 const { runJob } = require('./renderer');
 const config = require('./config');
@@ -54,6 +55,14 @@ const TOOLS = [
     parameters: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'integer' } }, required: ['query'] } },
   { name: 'commons_download', description: 'Download a Wikimedia Commons file (exact title from commons_search) into images/. Only free licences are allowed. The credit is added to credits.md automatically.',
     parameters: { type: 'object', properties: { title: { type: 'string' }, save_as: { type: 'string', description: 'short file name without extension, e.g. wright_brothers' } }, required: ['title'] } },
+  { name: 'openverse_search', description: 'Search Openverse (hundreds of millions of openly licensed photos from Flickr, museums, archives) when Commons has too few good images. Only licences that allow commercial use and changes are returned. aspect: "wide", "tall" or "square".',
+    parameters: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'integer' }, aspect: { type: 'string' } }, required: ['query'] } },
+  { name: 'openverse_download', description: 'Download an Openverse image (id from openverse_search) into images/. The credit is added to credits.md automatically.',
+    parameters: { type: 'object', properties: { id: { type: 'string' }, save_as: { type: 'string', description: 'short file name without extension' } }, required: ['id'] } },
+  { name: 'stock_video_search', description: 'Search free stock video clips (b-roll) on Pexels/Pixabay: real moving footage of places, nature, cities, crowds, machines, sky, water… Use generic scenes (not specific historic events or people). orientation: "landscape" (16:9 films) or "portrait" (Shorts).',
+    parameters: { type: 'object', properties: { query: { type: 'string', description: 'in English, concrete: e.g. "old propeller plane flying", "sand dunes wind"' }, orientation: { type: 'string' }, limit: { type: 'integer' } }, required: ['query'] } },
+  { name: 'stock_video_download', description: 'Download a stock clip (id from stock_video_search, e.g. "pexels:123") into videos/. Returns its length in seconds. Use it as a scene background {"video": "videos/x.mp4"} or a "clip" element. Credit added automatically.',
+    parameters: { type: 'object', properties: { id: { type: 'string' }, save_as: { type: 'string' } }, required: ['id'] } },
   { name: 'tts_generate', description: 'Generate the narration audio for lines in film.json (narration ids) with the voice configured in Settings. Writes audio/<id>.mp3. Skips lines that already have audio unless force is true (use force after changing a line). Returns each line\'s length in seconds.',
     parameters: { type: 'object', properties: { ids: { type: 'array', items: { type: 'string' }, description: 'line ids; omit for all lines' },
       force: { type: 'boolean', description: 'Regenerate lines that already have audio. Lines whose text and voice did not change are kept anyway (saves voice credits).' } } } },
@@ -168,7 +177,7 @@ You work only through your tools. Follow the guide below closely.
   - Keep text and faces in the middle: x 0.1-0.85, y 0.15-0.7 (YouTube's buttons cover the right edge and the bottom).
   - Photos should fill most of the frame (w 0.7-0.9); use one photo per scene rather than a busy board.
   - End with a line that makes people want to rewatch or comment. No "subscribe".` : ''}
-- Workspace files: film.json, script.md, beats.md, sources.md, credits.md, images/, audio/, uploads/ (the user's own files), out/
+- Workspace files: film.json, script.md, beats.md, sources.md, credits.md, images/, videos/ (stock clips), audio/, uploads/ (the user's own files), out/
 ${progressReport(p)}
 ## Channel
 - Name: ${channel.name || '(not set)'}; style and audience: ${channel.style || '(not set)'}${(channel.recent_titles || []).length ? `\n- Recent videos on the channel (match their style; don't repeat them): ${channel.recent_titles.slice(0, 12).join(' | ')}` : ''}
@@ -461,6 +470,25 @@ async function executeTool(r, p, name, a) {
       const res = await cached(root, 'commons_search', `${a.query || ''}|${a.limit || 12}`, () => research.commonsSearch(a.query || '', a.limit || 12));
       if (!res.length) return { content: 'No images found. Try simpler or different keywords (names, places, years).' };
       return { content: res.map((x, i) => `${i + 1}. ${x.title}  [${x.width}x${x.height}] ${x.free ? '' : '(NOT FREE - cannot use) '}licence: ${x.license || '?'}\n   by ${x.author || '?'}${x.date ? ', ' + x.date : ''}\n   ${x.description}`).join('\n') };
+    }
+    case 'openverse_search': {
+      const res = await cached(root, 'openverse_search', `${a.query}|${a.limit || 12}|${a.aspect || ''}`, () => media.openverseSearch(a.query || '', a.limit || 12, a.aspect || ''));
+      return { content: res.length ? JSON.stringify(res, null, 1) : 'No openly licensed images found. Try other words, or commons_search.' };
+    }
+    case 'openverse_download': {
+      const d = await media.openverseDownload(root, a.id, a.save_as);
+      return { content: `Saved ${d.file} (${Math.round(d.bytes / 1024)} KB). ${d.license} by ${d.author}.` };
+    }
+    case 'stock_video_search': {
+      const res = await cached(root, 'stock_video_search', `${a.query}|${a.orientation || ''}|${a.limit || 10}`, () => media.stockSearch(a.query || '', { orientation: a.orientation || (p.aspect === '9:16' ? 'portrait' : 'landscape'), limit: a.limit || 10 }));
+      return { content: res.length ? JSON.stringify(res, null, 1) : 'No clips found. Try simpler, more visual words.' };
+    }
+    case 'stock_video_download': {
+      const [prov, num] = String(a.id || '').split(':');
+      let prev = null; try { prev = JSON.parse(fs.readFileSync(path.join(root, 'credits.json'), 'utf8')).find((c) => c.title === `${prov === 'pixabay' ? 'Pixabay' : 'Pexels'} video ${num}`); } catch (_) { /* none */ }
+      if (prev && fs.existsSync(path.join(root, prev.file))) return { content: `Already downloaded earlier: ${prev.file} (reused).` };
+      const d = await media.stockDownload(root, a.id, a.save_as);
+      return { content: `Saved ${d.file} (${Math.round(d.bytes / 1e6)} MB${d.seconds ? `, ${d.seconds} s` : ''}). ${d.license}, by ${d.author}.` };
     }
     case 'commons_download': {
       const have = research.alreadyDownloaded(root, a.title);

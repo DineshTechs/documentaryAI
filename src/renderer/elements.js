@@ -8,7 +8,8 @@ const { clamp, lerp, ease, rng, wrap, fitText, rgba } = require('./util');
 
 const SPRITE_TYPES = new Set(['photo', 'clipping', 'document', 'note', 'stamp']);
 const LIVE_TYPES = new Set(['text', 'title', 'label', 'string', 'route', 'marker', 'highlight', 'arrow', 'counter', 'cta', 'endcard']);
-const ALL_TYPES = new Set([...SPRITE_TYPES, ...LIVE_TYPES]);
+const VIDEO_TYPES = new Set(['clip', 'map']); // drawn by the renderer itself: decoded video frames (video.js), maps (geo.js)
+const ALL_TYPES = new Set([...SPRITE_TYPES, ...LIVE_TYPES, ...VIDEO_TYPES]);
 
 // ------------------------------------------------------------------ image tone
 function toneImage(img, tone, maxPx) {

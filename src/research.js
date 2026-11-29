@@ -150,7 +150,7 @@ function addCredit(projectDir, credit) {
   list = list.filter((c) => c.file !== credit.file);
   list.push(credit);
   fs.writeFileSync(f, JSON.stringify(list, null, 1));
-  const md = ['# Image credits', '', ...list.map((c) => `- ${c.title.replace(/^File:/, '')}: ${c.author} (${c.license}${c.licenseUrl ? ', ' + c.licenseUrl : ''}), via Wikimedia Commons, ${c.page}`)];
+  const md = ['# Image and video credits', '', ...list.map((c) => `- ${String(c.title || c.file).replace(/^File:/, '')}: ${c.author} (${c.license}${c.licenseUrl ? ', ' + c.licenseUrl : ''}), via ${c.source || 'Wikimedia Commons'}, ${c.page}`)];
   fs.writeFileSync(path.join(projectDir, 'credits.md'), md.join('\n') + '\n');
 }
 

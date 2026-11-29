@@ -5,11 +5,14 @@
 const store = require('./store');
 
 // Services the relay worker will forward to (it checks the same list)
-const ALLOWED = /^(api\.anthropic\.com|api\.openai\.com|generativelanguage\.googleapis\.com|openrouter\.ai|api\.deepseek\.com|api\.groq\.com|api\.mistral\.ai|api\.x\.ai|gen\.pollinations\.ai|text\.pollinations\.ai|api\.elevenlabs\.io|commons\.wikimedia\.org|upload\.wikimedia\.org|www\.youtube\.com)$/;
+const ALLOWED = /^(api\.anthropic\.com|api\.openai\.com|generativelanguage\.googleapis\.com|openrouter\.ai|api\.deepseek\.com|api\.groq\.com|api\.mistral\.ai|api\.x\.ai|gen\.pollinations\.ai|text\.pollinations\.ai|api\.elevenlabs\.io|commons\.wikimedia\.org|upload\.wikimedia\.org|www\.youtube\.com|api\.openverse\.org|api\.pexels\.com|videos\.pexels\.com|player\.vimeo\.com|pixabay\.com|cdn\.pixabay\.com)$/;
 const blocked = new Map(); // host -> until
 
+// Off unless turned on: your relay is only needed for AI Awaaz (which has its own relay setting). Set
+// "relay_all": true in the tts settings to also send other services through it when they can't be reached.
 function info() {
   const s = store.getSetting('tts', {}) || {};
+  if (s.relay_all !== true) return null;
   const url = String(s.aiawaaz_relay_url || '').trim().replace(/\/+$/, '').replace(/\/mcp$/, '');
   const key = String(s.aiawaaz_relay_key || '').trim();
   return /^https:\/\//.test(url) && key ? { url, key } : null;
