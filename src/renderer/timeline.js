@@ -185,6 +185,13 @@ async function buildTimeline(dir, opts = {}) {
   }
   const audio = await audioDurations(dir, narration);
   const estimated = narration.filter((l) => audio[l.id]?.estimated).map((l) => l.id);
+  // audio that is much too short for its text was probably cut off by the voice service
+  const clipped = narration.filter((l) => {
+    const a = audio[l.id];
+    const words = (String(l.text || '').match(/[\p{L}\p{N}]+/gu) || []).length;
+    return a && !a.estimated && words >= 6 && a.dur > 0 && words / a.dur > 5;
+  }).map((l) => l.id);
+  if (clipped.length) warnings.push(`Audio looks cut off for ${clipped.length} line(s) (${clipped.slice(0, 6).join(', ')}${clipped.length > 6 ? '…' : ''}): far too short for their text. Regenerate them: tts_generate with "force": true and "ids": [${clipped.slice(0, 6).map((x) => `"${x}"`).join(', ')}].`);
   if (estimated.length) warnings.push(`No audio yet for ${estimated.length} line(s) (${estimated.slice(0, 6).join(', ')}${estimated.length > 6 ? '…' : ''}): timing is estimated and they will be silent. Generate them with tts_generate.`);
 
   const lineGap = film.lineGap ?? 0.3;
@@ -285,6 +292,48 @@ async function buildTimeline(dir, opts = {}) {
     const every = t / Math.max(1, visuals.size), target = vertical0 ? 5 : 10;
     if (every > target) warnings.push(`Visual variety: ${visuals.size} different image(s)/clip(s) for ${Math.round(t)} s, one new picture every ${every.toFixed(0)} s. Viewers stay when the picture keeps changing: aim for a new image or clip every ${vertical0 ? '3-5' : '6-10'} s (about ${Math.ceil(t / (vertical0 ? 4 : 8))} for this film). Find more with commons_search, openverse_search and stock_video_search, and show 2-3 photos per scene, each entering on its narration line.`);
   }
+  // Pictures over time: when a new picture appears, lines with no picture at all, and pictures shown for too long
+  if (!film.noPhotos && t > 20) {
+    const isPic = (el) => el.src || el.type === 'map' || el.type === 'clip';
+    const picEvents = []; // times a different picture appears
+    const noPic = [];
+    let prevKey = '';
+    for (const sc of scenes) {
+      const bg = sc.background && typeof sc.background === 'object' ? sc.background : {};
+      const bgKey = bg.image || bg.video || '';
+      if (bgKey && bgKey !== prevKey) picEvents.push(sc.start);
+      const ents = [];
+      for (const el of sc.elements || []) {
+        if (!isPic(el)) continue;
+        let at = 0; try { at = sc.resolveAt(el.enter && el.enter.at != null ? el.enter.at : 0); } catch (_) { /* */ }
+        let out = sc.dur; try { if (el.exit && el.exit.at != null) out = sc.resolveAt(el.exit.at); } catch (_) { /* */ }
+        ents.push({ at, out, key: el.src || `${el.type}:${el.id}` });
+        if (!(prevKey && (el.src || '') === prevKey && at < 0.1)) picEvents.push(sc.start + at);
+      }
+      if (bg.video) for (let k = 4; k < sc.dur; k += 4) picEvents.push(sc.start + k); // moving footage
+      for (const l of sc.lines || []) {
+        const on = bgKey || ents.some((e) => e.at < l.start + l.dur - 0.3 && e.out > l.start + 0.3);
+        if (!on) noPic.push(l.id);
+      }
+      prevKey = ents.length ? ents[ents.length - 1].key : bgKey;
+    }
+    if (noPic.length) warnings.push(`No picture on screen while ${noPic.length} line(s) are spoken (${noPic.slice(0, 8).join(', ')}${noPic.length > 8 ? '…' : ''}): only text or the empty board. Give each of these lines a photo, map, diagram or clip of what it says.`);
+    picEvents.sort((a, b) => a - b);
+    const hold = H > W ? 6 : 14;
+    const marks = [0, ...picEvents, t];
+    const long = [];
+    for (let i = 1; i < marks.length; i++) if (marks[i] - marks[i - 1] > hold) long.push([marks[i - 1], marks[i]]);
+    if (long.length) warnings.push(`Same picture too long: ${long.length} stretch(es) where no new picture appears for over ${hold} s (${long.slice(0, 4).map(([a, b]) => `${a.toFixed(0)}-${b.toFixed(0)} s`).join(', ')}${long.length > 4 ? '…' : ''}). Zooms and labels are not enough: bring in a new photo, map or clip every ${H > W ? '3-5' : '6-10'} s.`);
+    // the same file in many scenes
+    const uses = new Map();
+    for (const sc of film.scenes || []) {
+      const seen = new Set();
+      const bg = sc.background && typeof sc.background === 'object' ? sc.background : {};
+      for (const f of [bg.image, ...(sc.elements || []).map((el) => el.src)]) if (f && !seen.has(f)) { seen.add(f); uses.set(f, (uses.get(f) || 0) + 1); }
+    }
+    const repeated = [...uses].filter(([, n]) => n > 2).map(([f, n]) => `${f.split('/').pop()} (${n} scenes)`);
+    if (repeated.length) warnings.push(`Same picture used again and again: ${repeated.slice(0, 5).join(', ')}. Use each picture in at most 2 scenes; find different pictures for the other moments.`);
+  }
   // Re-hooks: lines marked "hook": true (a surprising fact, a question, "but that's not the strangest part…")
   const hookTimes = [];
   for (const sc of scenes) for (const l of sc.lines || []) if ((narration.find((n) => n.id === l.id) || {}).hook) hookTimes.push(sc.start + l.start);
@@ -312,6 +361,7 @@ async function buildTimeline(dir, opts = {}) {
   retentionWarnings(scenes, t, H > W).forEach((w) => warnings.push(w));
   if ((film.aspect === '9:16' || opts.aspect === '9:16') && t > 180) warnings.push(`This is ${Math.round(t)} s long. YouTube only treats vertical videos up to 3 minutes (180 s) as Shorts; cut lines or scenes.`);
   return {
+    missingAudio: estimated, clippedAudio: clipped,
     film, dir, look, W, H, fps, scenes, total: t, audio, errors, warnings,
     captions: film.captions !== false,
     // "animated" (default): big words lit up as they're spoken; "classic": plain subtitle box

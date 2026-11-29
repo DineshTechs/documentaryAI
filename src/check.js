@@ -46,7 +46,7 @@ async function setupCheck({ render = true } = {}) {
     try {
       const { runJob } = require('./renderer');
       const t0 = Date.now();
-      const res = await runJob('film', dir, { quality: 'final' }).promise;
+      const res = await runJob('film', dir, { quality: 'final', allowSilent: true }).promise;
       const secs = (Date.now() - t0) / 1000;
       if (!res.ok) bad(`Test render failed: ${(res.errors || []).join('; ')}`);
       else {

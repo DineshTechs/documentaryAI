@@ -523,14 +523,30 @@ async function executeTool(r, p, name, a) {
         if (r.cancelled) break;
         const rel = l.audio || `audio/${l.id}.mp3`;
         const f = safePath(p, rel, true);
-        // Reuse the audio unless the line's text or the voice changed since it was made (or force without a record)
+        // Reuse the audio unless the line's text or the voice changed since it was made (or force without a record),
+        // or the file looks cut off (far too short for its words)
+        const words = (String(l.text || '').match(/[\p{L}\p{N}]+/gu) || []).length;
+        const cutOff = async (file) => { try { const d = await ff.duration(file); return words >= 6 && (d <= 0.3 || words / d > 5); } catch (_) { return true; } };
         const same = meta[l.id] ? meta[l.id] === sig(l) : !a.force;
-        if (fs.existsSync(f) && same) {
+        if (fs.existsSync(f) && same && !(await cutOff(f))) {
           out.push(`${l.id}: kept (${(await ff.duration(f)).toFixed(2)} s, unchanged)`); continue;
         }
         r.current = `voice ${l.id}`;
         let res;
-        try { res = await tts.synthesize(l.text, f, null); } catch (e) { res = { ok: false, note: e.message }; }
+        // one more try after a pause if it fails or comes back cut off
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try { res = await tts.synthesize(l.text, f, null); } catch (e) { res = { ok: false, note: e.message }; }
+          if (res.ok && await cutOff(f)) res = { ok: false, note: `the audio came back cut off (${res.seconds} s for ${words} words)` };
+          if (res.ok || /voice reference|voice.*(invalid|not found)|unknown voice|401|403|api key|unauthori|forbidden|credit|balance|insufficient|402|payment/i.test(res.note || '')) break;
+          await new Promise((s2) => setTimeout(s2, 8000));
+        }
+        if (!res.ok && !/voice reference|voice.*(invalid|not found)|unknown voice|401|403|api key|unauthori|forbidden|credit|balance|insufficient|402|payment/i.test(res.note || '')) {
+          // a one-off failure: note it and carry on with the other lines (never leave the rest of the film silent)
+          store.addEvent(p.id, 'error', `Voice for ${l.id} failed: ${String(res.note || '').slice(0, 300)}`);
+          (r.voiceFailed = r.voiceFailed || []).push(l.id);
+          out.push(`${l.id}: FAILED (${String(res.note || '').slice(0, 120)})`);
+          continue;
+        }
         if (!res.ok) {
           const err = String(res.note || 'unknown error');
           store.addEvent(p.id, 'error', `Voice for ${l.id} failed: ${err.slice(0, 400)}`);
@@ -548,6 +564,8 @@ async function executeTool(r, p, name, a) {
         out.push(`${l.id}: ${res.seconds} s`);
         r.log(`voice ${l.id}: ${res.seconds} s`);
       }
+      const failed = out.filter((x) => /: FAILED/.test(x)).map((x) => x.split(':')[0]);
+      if (failed.length) out.push(`\n${failed.length} line(s) have no audio yet: ${failed.join(', ')}. Call tts_generate with "ids": ${JSON.stringify(failed)} again in a minute. The final render is refused while any line is silent.`);
       return { content: out.join('\n') };
     }
     case 'audio_silences': {
@@ -591,12 +609,24 @@ async function executeTool(r, p, name, a) {
     case 'render_draft': {
       let fm = 0; try { fm = fs.statSync(path.join(root, 'film.json')).mtimeMs; } catch (_) { /* */ }
       const pr = store.getProject(p.id);
+      // too few different pictures for the length: say so once per version of film.json
+      if (pr.variety_nag !== fm) {
+        const tl = await require('./renderer/timeline').buildTimeline(root).catch(() => null);
+        const ws = tl ? tl.warnings.filter((x) => /^(Visual variety|No picture on screen|Same picture)/.test(x)) : [];
+        if (ws.length) { store.updateProject(p.id, { variety_nag: fm }); return { content: `Before the draft, fix the pictures:\n- ${ws.join('\n- ')}\n(Call render_draft again to skip.)` }; }
+      }
       if (!pr.visuals_reviewed_at || pr.visuals_reviewed_at < fm) {
         if (pr.visuals_nag !== fm) { store.updateProject(p.id, { visuals_nag: fm }); return { content: 'Before the draft: run review_visuals to check that each line shows what it talks about, and fix the weak lines. (Call render_draft again to skip.)' }; }
       }
       return { content: fmtResult(await render(r, p, 'film', { quality: 'draft', from: a.from || 0, to: a.to }, 'draft')) };
     }
-    case 'render_final': return { content: fmtResult(await render(r, p, 'film', { quality: 'final' }, 'final render')) };
+    case 'render_final': {
+      // never publish a film with silent stretches
+      const tl = await require('./renderer/timeline').buildTimeline(root).catch(() => null);
+      if (tl && (tl.missingAudio || []).length) return { content: `Not rendered: ${tl.missingAudio.length} narration line(s) have no audio, so the film would go silent there: ${tl.missingAudio.slice(0, 12).join(', ')}${tl.missingAudio.length > 12 ? '…' : ''}. Run tts_generate with "ids": ${JSON.stringify(tl.missingAudio.slice(0, 40))} first.` };
+      if (tl && (tl.clippedAudio || []).length) return { content: `Not rendered: the audio of ${tl.clippedAudio.join(', ')} looks cut off. Run tts_generate with "force": true and "ids": ${JSON.stringify(tl.clippedAudio)} first.` };
+      return { content: fmtResult(await render(r, p, 'film', { quality: 'final' }, 'final render')) };
+    }
     case 'make_thumbnails': {
       const res = await youtube.designThumbnails(p, projectRoot(p), (a.variants || []).slice(0, 4));
       return { content: `Rendered ${res.files.join(', ')}. ${res.files[0]} is set as the upload thumbnail. Look at them with view_image and fix any that don't read well at small size.` };
@@ -609,6 +639,18 @@ async function executeTool(r, p, name, a) {
       return { content: `Image ${rel} attached.`, image: rel };
     }
     case 'set_stage': {
+      // enough pictures before building scenes: about one per 8 s of film (Shorts: one per 4 s)
+      if (a.stage === 'scene' && (p.stage === 'images' || p.stage === 'voice')) {
+        const count = (d, re) => { try { return fs.readdirSync(path.join(root, d)).filter((f) => re.test(f)).length; } catch (_) { return 0; } };
+        const have = count('images', /\.(jpe?g|png|webp|gif|svg)$/i) + count('videos', /\.(mp4|webm|mov)$/i) + count('uploads', /\.(jpe?g|png|webp|mp4|webm)$/i);
+        const need = Math.ceil((p.duration_s || 90) / (p.aspect === '9:16' ? 4 : 8));
+        const pr = store.getProject(p.id);
+        if (have < need * 0.7 && (pr.few_images_blocks || 0) < 2) {
+          store.updateProject(p.id, { few_images_blocks: (pr.few_images_blocks || 0) + 1 });
+          store.addEvent(p.id, 'system', `Only ${have} pictures for a ${fmtLen(p.duration_s || 90)} film (about ${need} needed): the agent is finding more.`);
+          return { content: `Not yet: there are only ${have} images/clips for a ${fmtLen(p.duration_s || 90)} film; it needs about ${need} (a new picture every ${p.aspect === '9:16' ? '3-5' : '6-10'} s). Go through shots.md line by line and find a picture for every line that names a person, place, object, event, number or idea: search for that specific thing (commons_search, openverse_search, stock_video_search), use maps and diagrams for ideas. Then set the stage again.` };
+        }
+      }
       if (STAGES.includes(a.stage)) { store.updateProject(p.id, { stage: a.stage }); store.addEvent(p.id, 'stage', a.stage, { note: a.note }); }
       return { content: `Stage set to ${a.stage}.` };
     }
