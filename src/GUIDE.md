@@ -66,8 +66,18 @@ Viewers decide in the first 3 seconds and leave the moment nothing new happens. 
   detail, a stamp, a cut, a counter. Fix every "Retention:" warning from `check_film`.
 - Structure: **hook → context → escalation → turning point → payoff → resonant ending**. Leave open loops ("But
   that wasn't the strangest part.") to keep viewers watching.
-- About **150 words per minute**. 90 seconds ≈ 220 words. Short, concrete sentences. Numbers and names make it
-  real.
+- About **150 words per minute**: 90 seconds ≈ 220 words, 8 minutes ≈ 1,200 words, 12 minutes ≈ 1,800. Write to the
+  target length; a script far shorter than it is not done. Short, concrete sentences. Numbers and names make it real.
+- **Explain, don't just tell.** The viewer should finish understanding the subject, not just knowing that it
+  happened. For every key moment answer: what was the situation before, who are these people, **why** did it
+  happen, **how** did it work (in simple words, with an everyday comparison), what is the evidence, what did people
+  at the time think, and what changed because of it. Define any term the first time it appears. Turn numbers into
+  something the viewer can picture ("12 seconds: less time than it takes to read this sentence twice").
+- **Chapters** for films of 4 minutes or more: 4–8 chapters of 60–120 s, each with its own small question → explanation
+  → example or evidence → mini-payoff, and a `chapter` name on its first scene. Plan the seconds per chapter in
+  beats.md so they add up to the target length.
+- Don't pad: no repeating the same point, no filler ("as we all know"). Length comes from depth: background, causes,
+  mechanisms, evidence, people, consequences.
 - One idea per scene. Every 3–6 seconds something on screen should change (new element, camera move, highlight).
 - Be accurate. Say "according to…" for disputed claims. Never invent quotes. Dates must match sources.
 - End on an image or a line that lingers. No "like and subscribe" begging.

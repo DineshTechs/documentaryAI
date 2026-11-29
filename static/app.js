@@ -203,7 +203,7 @@ function languageOptions(sel) {
 }
 const FORMATS = [["16:9", "Long video · 16:9 landscape"], ["9:16", "YouTube Short · 9:16 vertical, max 3 min"], ["1:1", "Square · 1:1"]];
 const formatOptions = (sel) => FORMATS.map(([v, t]) => `<option value="${v}" ${v === sel ? "selected" : ""}>${t}</option>`).join("");
-const LENGTHS_LONG = [[60, "60 s"], [90, "90 s"], [120, "2 min"], [180, "3 min"], [300, "5 min"], [480, "8 min"], [600, "10 min"]];
+const LENGTHS_LONG = [[60, "60 s"], [90, "90 s"], [120, "2 min"], [180, "3 min"], [300, "5 min"], [480, "8 min (explainer)"], [600, "10 min"], [720, "12 min"], [900, "15 min"], [1200, "20 min"]];
 const LENGTHS_SHORT = [[20, "20 s"], [30, "30 s"], [45, "45 s"], [60, "60 s"], [90, "90 s"], [120, "2 min"], [180, "3 min (Shorts max)"]];
 const lengthOptions = (aspect, sel) => (aspect === "9:16" ? LENGTHS_SHORT : LENGTHS_LONG).map(([v, t]) => `<option value="${v}" ${v === sel ? "selected" : ""}>${t}</option>`).join("");
 
@@ -213,7 +213,7 @@ function newFilmModal(prefill = {}) {
     <label>Topic & angle</label><textarea id="f-topic" placeholder="What is the story? What should the viewer feel or learn?">${esc(prefill.notes || "")}</textarea>
     <label>Extra brief (optional)</label><textarea id="f-brief" style="min-height:60px" placeholder="Must-include facts, sources to use, tone, things to avoid…"></textarea>
     <div class="row"><div><label>Video type</label><select id="f-aspect">${formatOptions(prefill.aspect || "16:9")}</select></div>
-      <div><label>Length</label><select id="f-dur">${lengthOptions(prefill.aspect || "16:9", prefill.aspect === "9:16" ? 60 : 90)}</select></div></div>
+      <div><label>Length</label><select id="f-dur">${lengthOptions(prefill.aspect || "16:9", prefill.aspect === "9:16" ? 60 : 480)}</select></div></div>
     <div class="hint" id="f-short-hint" style="display:${prefill.aspect === "9:16" ? "" : "none"}">Vertical 1080×1920 for the Shorts feed: fast hook, big text, one photo per scene. YouTube counts vertical videos up to 3 minutes as Shorts; 45–60 s usually performs best.</div>
     <label>Language of the film</label><select id="f-lang">${languageOptions("")}</select>
     <div class="hint" id="f-eta"></div>
@@ -230,7 +230,7 @@ function newFilmModal(prefill = {}) {
     };
     $("#f-aspect", m).onchange = () => {
       const a = $("#f-aspect", m).value;
-      $("#f-dur", m).innerHTML = lengthOptions(a, a === "9:16" ? 60 : 90);
+      $("#f-dur", m).innerHTML = lengthOptions(a, a === "9:16" ? 60 : 480);
       $("#f-short-hint", m).style.display = a === "9:16" ? "" : "none";
       showEta();
     };

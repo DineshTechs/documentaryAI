@@ -111,6 +111,14 @@ function languageRules(lang) {
   return `- Narration and on-screen text in ${lang}.`;
 }
 
+const fmtLen = (s) => (s >= 120 ? `${Math.round(s / 6) / 10} minutes` : `${s} seconds`);
+const targetWords = (p) => Math.round((p.duration_s || 90) * 2.5);
+const wordCount = (t) => (String(t || '').replace(/^#.*$/gm, '').replace(/\|/g, ' ').match(/[\p{L}\p{N}]+/gu) || []).length;
+// Narration words in script.md (lines that look like a table or headings are skipped)
+function scriptWords(root) {
+  try { return wordCount(fs.readFileSync(path.join(root, 'script.md'), 'utf8').split('\n').filter((l) => !/^\s*(\||#|-{3,}|>)/.test(l)).join('\n')); } catch (_) { return 0; }
+}
+
 // What is already done, read from the workspace and the film's history (so a resume never starts over)
 function progressReport(p) {
   const root = projectRoot(p);
@@ -167,7 +175,8 @@ You work only through your tools. Follow the guide below closely.
 - Title: ${p.title}
 - Topic / angle: ${p.topic || p.title}
 - Brief: ${p.brief || '(none)'}
-- Target length: about ${p.duration_s || 90} seconds (≈ ${Math.round((p.duration_s || 90) * 2.5)} words of narration)
+- Target length: about ${fmtLen(p.duration_s || 90)} (≈ ${targetWords(p)} words of narration). Reach it: a film much
+  shorter than this is not finished. ${(p.duration_s || 90) >= 240 && p.aspect !== '9:16' ? `Plan ${Math.max(3, Math.min(8, Math.round((p.duration_s || 90) / 90)))} chapters of about ${Math.round((p.duration_s || 90) / Math.max(3, Math.min(8, Math.round((p.duration_s || 90) / 90))) / 6) / 10} min each, and EXPLAIN (see "Explain, don't just tell").` : ''}
 - Look: ${p.look && p.look !== 'auto' ? p.look : 'choose the best look for the subject'}
 - Format: ${p.aspect || '16:9'}${p.aspect === '9:16' ? `
 - THIS IS A YOUTUBE SHORT (vertical 1080x1920, watched on phones). Rules:
@@ -562,7 +571,14 @@ async function executeTool(r, p, name, a) {
       }
       return { content: out.join('\n') };
     }
-    case 'check_film': return { content: fmtResult(await render(r, p, 'inspect', {}, 'check')) };
+    case 'check_film': {
+      const res = await render(r, p, 'inspect', {}, 'check');
+      let note = '';
+      const total = res && res.seconds;
+      if (total && p.duration_s && total < p.duration_s * 0.8)
+        note = `\nLength: the film is ${fmtLen(Math.round(total))}, the target is ${fmtLen(p.duration_s)}. Too short: expand the narration (explain more, chapter by chapter) and add scenes before rendering.`;
+      return { content: fmtResult(res) + note };
+    }
     case 'render_stills': return { content: fmtResult(await render(r, p, 'stills', { times: a.times || [] }, 'stills')) + '\nLook at them with view_image.' };
     case 'render_contact_sheet': return { content: fmtResult(await render(r, p, 'contact', { count: Math.min(24, Math.max(4, a.count || 12)) }, 'contact sheet')) + '\nLook at it with view_image.' };
     case 'render_draft': return { content: fmtResult(await render(r, p, 'film', { quality: 'draft', from: a.from || 0, to: a.to }, 'draft')) };
@@ -659,6 +675,15 @@ async function loop(r) {
           continue;
         }
         if (name === 'request_approval') {
+          const pr = store.getProject(pid);
+          const words = scriptWords(projectRoot(pr)), want = targetWords(pr);
+          // (blocks at most twice, so a story that truly can't fill the length still reaches the user)
+          if ((pr.stage || 'story') === 'story' && words && words < want * 0.8 && (pr.short_blocks || 0) < 2) {
+            store.updateProject(pid, { short_blocks: (pr.short_blocks || 0) + 1 });
+            store.addMessage(pid, { role: 'tool', tool_call_id: tc.id, name, content: `Not sent: script.md has about ${words} words, but this ${fmtLen(pr.duration_s || 90)} film needs about ${want} (150 words per minute). Expand it first: explain the background and the "why" and "how" of each key moment, add the evidence, numbers with comparisons, examples, what people at the time thought, and the consequences, chapter by chapter. Don't pad with repetition. Then update beats.md and ask again.` });
+            store.addEvent(pid, 'system', `Script too short (${words} of ~${want} words): the agent is expanding it before asking you.`);
+            continue;
+          }
           const pending = { tool_call_id: tc.id, title: a.title || 'Approval needed', summary: a.summary || '', files: a.files || [] };
           store.updateProject(pid, { pending, status: 'awaiting_approval' });
           store.addEvent(pid, 'approval', pending.title, pending);

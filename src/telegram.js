@@ -19,7 +19,7 @@ const STATUS = { running: false, username: null, error: null, mode: null };
 let bot = null;
 
 const COMMANDS = [
-  ['films', 'List films'], ['film', 'Film card: /film 3'], ['new', 'New film: /new Title | topic | 90'], ['short', 'New YouTube Short: /short Title | topic | 60'],
+  ['films', 'List films'], ['film', 'Film card: /film 3'], ['new', 'New film: /new Title | topic | 480 (seconds)'], ['short', 'New YouTube Short: /short Title | topic | 60'],
   ['use', 'Set active film: /use 3'], ['status', "What's running and what needs you"],
   ['approve', 'Approve the pending step (optional note)'], ['changes', 'Request changes: /changes text'],
   ['say', 'Message the agent (or just type)'], ['resume', 'Start / resume the agent'], ['stop', 'Stop the agent'],
@@ -38,7 +38,7 @@ const HELP = `<b>Documentary Studio bot</b>
 
 <b>Films</b>
 /films · /film 3 · /use 3 (set the active film)
-/new Title | topic | 90 | 16:9 | Hindi: create and start a film
+/new Title | topic | 480 | 16:9 | Hindi: create and start a film (length in seconds; default 8 min)
 /short Title | topic | 60 | Hinglish: create a vertical YouTube Short
 /status: what's running and what needs you
 
@@ -269,7 +269,7 @@ H.link = (c) => {
 };
 H.films = async (c) => {
   const rows = [...store.projects()].sort((a, b) => b.updated - a.updated).slice(0, 20);
-  if (!rows.length) return send(c, 'No films yet. Create one with\n<code>/new Title | topic | 90</code>');
+  if (!rows.length) return send(c, 'No films yet. Create one with\n<code>/new Title | topic | 480</code>');
   const active = chatState(c).active;
   await send(c, '🎞 <b>Films</b>\n' + rows.map((p) => { const [, ic, lb] = statusOf(p); return `${ic} <b>#${p.id}</b> ${e(p.title)}: ${e(lb)}, ${e(p.stage)}${p.id === active ? ' 📌' : ''}`; }).join('\n'),
     kb(...chunk(rows.slice(0, 12).map((p) => btn(`#${p.id} ${p.title.slice(0, 20)}`, `f:${p.id}`)), 2)));
