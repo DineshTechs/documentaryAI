@@ -318,7 +318,7 @@ function wordGroups(tl) {
     for (const L of sc.lines) {
       const words = String(L.text || '').split(/\s+/).filter(Boolean);
       if (!words.length) continue;
-      const weight = (w) => w.replace(/[^\p{L}\p{N}]/gu, '').length + 2 + (/[,.;:!?—–]$/.test(w) ? 3 : 0); // pauses after punctuation
+      const weight = (w) => w.replace(/[^\p{L}\p{M}\p{N}]/gu, '').length + 2 + (/[,.;:!?—–]$/.test(w) ? 3 : 0); // pauses after punctuation
       const total = words.reduce((a, w) => a + weight(w), 0);
       let t = sc.start + L.start;
       const timed = words.map((w) => { const d = L.dur * weight(w) / total; const x = { w, start: t, end: t + d }; t += d; return x; });

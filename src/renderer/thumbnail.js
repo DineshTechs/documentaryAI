@@ -75,7 +75,7 @@ async function renderThumbnail(dir, spec, outFile) {
   const latin = /^[\x00-\x7F‘-”—]*$/.test(spec.text || '');
   const text = String(spec.text || '').trim();
   const words = (latin ? text.toUpperCase() : text).split(/\s+/).filter(Boolean);
-  const hiSet = new Set(String(spec.highlight || '').split(/\s+/).filter(Boolean).map((w) => (latin ? w.toUpperCase() : w).replace(/[^\p{L}\p{N}]/gu, '')));
+  const hiSet = new Set(String(spec.highlight || '').split(/\s+/).filter(Boolean).map((w) => (latin ? w.toUpperCase() : w).replace(/[^\p{L}\p{M}\p{N}]/gu, '')));
   const boxW = W * 0.47, boxH = H * 0.7;
   let px = 170, lines;
   const layout = (size) => {
@@ -99,7 +99,7 @@ async function renderThumbnail(dir, spec, outFile) {
     let x = side === 'left' ? x0 : x0 - full;
     for (const w of line) {
       const ww = g.measureText(w).width;
-      const hi = hiSet.has(w.replace(/[^\p{L}\p{N}]/gu, ''));
+      const hi = hiSet.has(w.replace(/[^\p{L}\p{M}\p{N}]/gu, ''));
       g.save();
       g.lineJoin = 'round'; g.lineWidth = px * 0.14; g.strokeStyle = '#000';
       g.shadowColor = 'rgba(0,0,0,0.7)'; g.shadowBlur = px * 0.18; g.shadowOffsetY = px * 0.05;

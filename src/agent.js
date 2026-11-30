@@ -115,7 +115,7 @@ function languageRules(lang) {
 
 const fmtLen = (s) => (s >= 120 ? `${Math.round(s / 6) / 10} minutes` : `${s} seconds`);
 const targetWords = (p) => Math.round((p.duration_s || 90) * 2.5);
-const wordCount = (t) => (String(t || '').replace(/^#.*$/gm, '').replace(/\|/g, ' ').match(/[\p{L}\p{N}]+/gu) || []).length;
+const wordCount = (t) => (String(t || '').replace(/^#.*$/gm, '').replace(/\|/g, ' ').match(/[\p{L}\p{M}\p{N}]+/gu) || []).length;
 // Narration words in script.md (lines that look like a table or headings are skipped)
 function scriptWords(root) {
   try { return wordCount(fs.readFileSync(path.join(root, 'script.md'), 'utf8').split('\n').filter((l) => !/^\s*(\||#|-{3,}|>)/.test(l)).join('\n')); } catch (_) { return 0; }
@@ -541,8 +541,8 @@ async function executeTool(r, p, name, a) {
         const f = safePath(p, rel, true);
         // Reuse the audio unless the line's text or the voice changed since it was made (or force without a record),
         // or the file looks cut off (far too short for its words)
-        const words = (String(l.text || '').match(/[\p{L}\p{N}]+/gu) || []).length;
-        const cutOff = async (file) => { try { const d = await ff.duration(file); return words >= 6 && (d <= 0.3 || words / d > 5); } catch (_) { return true; } };
+        const words = (String(l.text || '').match(/[\p{L}\p{M}\p{N}]+/gu) || []).length;
+        const cutOff = async (file) => { try { const d = await ff.duration(file); return words >= 6 && (d <= 0.3 || words / d > 6); } catch (_) { return true; } };
         const same = meta[l.id] ? meta[l.id] === sig(l) : !a.force;
         if (fs.existsSync(f) && same && !(await cutOff(f))) {
           out.push(`${l.id}: kept (${(await ff.duration(f)).toFixed(2)} s, unchanged)`); continue;

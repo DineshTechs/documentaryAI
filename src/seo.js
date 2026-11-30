@@ -9,8 +9,8 @@ const LIMITS = { title: 100, description: 5000, tagsChars: 480 };
 
 // YouTube rejects "<" and ">" in titles and descriptions
 const clean = (s) => String(s || '').replace(/</g, '‹').replace(/>/g, '›').replace(/\r/g, '').trim();
-const words = (s) => (String(s || '').match(/[\p{L}\p{N}]+/gu) || []).length;
-const norm = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N} ]/gu, ' ').replace(/\s+/g, ' ').trim();
+const words = (s) => (String(s || '').match(/[\p{L}\p{M}\p{N}]+/gu) || []).length;
+const norm = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{M}\p{N} ]/gu, ' ').replace(/\s+/g, ' ').trim();
 
 function langCode(p, channelLang) {
   const l = String(p.language || channelLang || 'English').toLowerCase();
@@ -75,8 +75,8 @@ function prepare(p, m, root, opts = {}) {
     footer.push(['Image credits', short]); fixes.push('added image credits');
   }
   // hashtags: YouTube shows the first 3 above the title and ignores all of them if there are more than 15
-  let tagsInDesc = (desc.match(/(^|\s)#[\p{L}\p{N}_]+/gu) || []).map((x) => x.trim());
-  const want = [...(m.hashtags || []).map((h) => '#' + String(h).replace(/^#/, '').replace(/[^\p{L}\p{N}_]/gu, ''))];
+  let tagsInDesc = (desc.match(/(^|\s)#[\p{L}\p{M}\p{N}_]+/gu) || []).map((x) => x.trim());
+  const want = [...(m.hashtags || []).map((h) => '#' + String(h).replace(/^#/, '').replace(/[^\p{L}\p{M}\p{N}_]/gu, ''))];
   if (isShort && !tagsInDesc.concat(want).some((h) => /^#shorts$/i.test(h))) want.unshift('#Shorts');
   const missing = want.filter((h) => h.length > 1 && !tagsInDesc.some((x) => x.toLowerCase() === h.toLowerCase())).slice(0, Math.max(0, 3 - tagsInDesc.length + (isShort ? 1 : 0)));
   for (const [h, body] of footer) desc += `\n\n${h}:\n${body}`;
@@ -112,7 +112,7 @@ function audit(p, m, root, opts = {}) {
   add(isShort ? d.length >= 40 : words(d) >= 120, 10, isShort ? 'Description has a short hook line' : `Description has ${words(d)} words (aim 150+)`, 'A fuller description with natural keywords helps search.');
   add(kw && norm(d.slice(0, 160)).includes(kw.split(' ')[0]), 8, 'Keyword in the first 2 lines of the description', 'Search results show only the first ~150 characters.');
   add(tags.length >= 8, 8, `${tags.length} tags (aim 10-25)`, 'Add spelling variants, the topic, names, places and the language.');
-  const hs = (d.match(/(^|\s)#[\p{L}\p{N}_]+/gu) || []).length + (m.hashtags || []).length;
+  const hs = (d.match(/(^|\s)#[\p{L}\p{M}\p{N}_]+/gu) || []).length + (m.hashtags || []).length;
   add(hs >= 1 && hs <= 15, 6, 'Hashtags (1-3 shown above the title)', 'Add 2-3 specific hashtags; more than 15 makes YouTube ignore all of them.');
   if (!isShort) add(hasChapterBlock(d) || validChapters(m.chapters, opts.duration).length >= 3, 10, 'Chapters (timestamps) in the description', 'Chapters show up in search and keep viewers navigating instead of leaving.');
   add(p.final_srt && fs.existsSync(path.join(root, p.final_srt)), 8, 'Captions file is uploaded with the video', 'Captions are indexed by YouTube search.');

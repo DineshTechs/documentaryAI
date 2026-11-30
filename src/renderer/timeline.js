@@ -188,8 +188,8 @@ async function buildTimeline(dir, opts = {}) {
   // audio that is much too short for its text was probably cut off by the voice service
   const clipped = narration.filter((l) => {
     const a = audio[l.id];
-    const words = (String(l.text || '').match(/[\p{L}\p{N}]+/gu) || []).length;
-    return a && !a.estimated && words >= 6 && a.dur > 0 && words / a.dur > 5;
+    const words = (String(l.text || '').match(/[\p{L}\p{M}\p{N}]+/gu) || []).length;
+    return a && !a.estimated && words >= 6 && a.dur > 0 && words / a.dur > 6;
   }).map((l) => l.id);
   if (clipped.length) warnings.push(`Audio looks cut off for ${clipped.length} line(s) (${clipped.slice(0, 6).join(', ')}${clipped.length > 6 ? '…' : ''}): far too short for their text. Regenerate them: tts_generate with "force": true and "ids": [${clipped.slice(0, 6).map((x) => `"${x}"`).join(', ')}].`);
   if (estimated.length) warnings.push(`No audio yet for ${estimated.length} line(s) (${estimated.slice(0, 6).join(', ')}${estimated.length > 6 ? '…' : ''}): timing is estimated and they will be silent. Generate them with tts_generate.`);

@@ -167,7 +167,7 @@ async function fixSeo(p, root) {
   if (!m.title || !m.description || (m.tags || []).length < 8 || !Object.keys(m.localized || {}).length || !m.focus_keyword) {
     const keep = {};
     if (m.title) keep.title = m.title;
-    if (p.aspect === '9:16' ? String(m.description || '').length >= 40 : (String(m.description || '').match(/[\p{L}\p{N}]+/gu) || []).length >= 120) keep.description = m.description;
+    if (p.aspect === '9:16' ? String(m.description || '').length >= 40 : (String(m.description || '').match(/[\p{L}\p{M}\p{N}]+/gu) || []).length >= 120) keep.description = m.description;
     if ((m.tags || []).length >= 8) keep.tags = m.tags;
     await generateMetadata(p, root);
     if (Object.keys(keep).length) saveMeta(p.id, keep);
@@ -227,8 +227,8 @@ function parseChannelUrl(url) {
   const u = String(url || '').trim();
   let m;
   if ((m = u.match(/youtube\.com\/channel\/(UC[\w-]{20,})/i))) return { id: m[1] };
-  if ((m = u.match(/youtube\.com\/(@[\w.\-\p{L}\p{N}]+)/iu))) return { handle: decodeURIComponent(m[1]) };
-  if ((m = u.match(/^(@[\w.\-\p{L}\p{N}]+)$/u))) return { handle: m[1] };
+  if ((m = u.match(/youtube\.com\/(@[\w.\-\p{L}\p{M}\p{N}]+)/iu))) return { handle: decodeURIComponent(m[1]) };
+  if ((m = u.match(/^(@[\w.\-\p{L}\p{M}\p{N}]+)$/u))) return { handle: m[1] };
   if ((m = u.match(/youtube\.com\/(?:c|user)\/([^/?#]+)/i))) return { legacy: decodeURIComponent(m[1]) };
   return null;
 }
