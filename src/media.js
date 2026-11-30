@@ -48,7 +48,7 @@ async function openverseSearch(query, limit = 12, aspect = '') {
   const d = await getJson(`https://api.openverse.org/v1/images/?${q}`);
   return (d.results || []).filter((x) => OPEN_OK.has(String(x.license).toLowerCase())).map((x) => ({
     id: x.id, title: x.title || '', creator: x.creator || 'Unknown', license: `${String(x.license).toUpperCase()} ${x.license_version || ''}`.trim(),
-    source: x.source || x.provider || '', width: x.width, height: x.height, page: x.foreign_landing_url,
+    source: x.source || x.provider || '', width: x.width, height: x.height, page: x.foreign_landing_url, thumb: x.thumbnail || '',
   }));
 }
 

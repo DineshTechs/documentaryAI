@@ -250,7 +250,8 @@ function newFilmModal(prefill = {}) {
 const PV = { pid: null, after: 0, files: [], tab: "files", selected: null, project: null, lastFileRefresh: 0 };
 
 async function viewProject(pid) {
-  Object.assign(PV, { pid, after: 0, loaded: false, unseen: 0, selected: null, tab: PV.pid === pid ? PV.tab : "files" });
+  const qTab = new URLSearchParams(location.hash.split("?")[1] || "").get("tab");
+  Object.assign(PV, { pid, after: 0, loaded: false, unseen: 0, selected: null, tab: qTab || (PV.pid === pid ? PV.tab : "files") });
   const main = shell("films", `<div class="spin"></div>`);
   let p;
   try { p = await api(`/api/projects/${pid}`); } catch (e) { main.innerHTML = `<div class="empty">Film not found. <a href="#/">Back</a></div>`; return; }
@@ -267,7 +268,7 @@ async function viewProject(pid) {
         <div class="composer"><textarea id="msg" placeholder="Message the agent… (Ctrl+Enter to send)"></textarea><button class="primary" id="send">Send</button></div>
       </section>
       <section class="card"><div class="tabs" id="tabs">
-        ${[["files", "Files"], ["preview", "Preview"], ["publish", "Publish to YouTube"], ["details", "Details"]].map(([k, t]) => `<button data-t="${k}">${t}</button>`).join("")}
+        ${[["files", "Files"], ["pictures", "🖼 Pictures"], ["preview", "Preview"], ["publish", "Publish to YouTube"], ["details", "Details"]].map(([k, t]) => `<button data-t="${k}">${t}</button>`).join("")}
         </div><div id="tab"></div></section>
     </div>`;
   $("#send").onclick = sendMsg;
@@ -339,11 +340,15 @@ function renderApproval(p) {
   if (box.dataset.key === key) return;
   box.dataset.key = key;
   const files = p.pending.files || [];
+  const pics = p.pending.kind === "pictures";
+  if (pics && PV.tab !== "pictures") { PV.tab = "pictures"; renderTab(); } // show the storyboard right away
   box.innerHTML = `<div class="approval"><h3>✋ ${esc(p.pending.title)}</h3><div class="md">${md(p.pending.summary)}</div>
+    ${pics ? `<button class="sm" id="ap-pics" style="margin:6px 0">🖼 Open the Pictures tab</button>` : ""}
     ${files.length ? `<div class="files thumbs">${files.map((f) => fileThumb(p.id, f)).join("")}</div>` : ""}
     <textarea id="fb" placeholder="Notes or requested changes (optional for approval)"></textarea>
     <div style="display:flex;gap:8px"><button class="primary" id="ap-yes">✓ Approve & continue</button><button id="ap-no">Request changes</button></div></div>`;
   $$("[data-open]", box).forEach((b) => (b.onclick = () => openFile(b.dataset.open)));
+  if ($("#ap-pics")) $("#ap-pics").onclick = () => { PV.tab = "pictures"; renderTab(); };
   $("#ap-yes").onclick = (e) => act(e.target, async () => { await api(`/api/projects/${p.id}/approve`, { method: "POST", body: { approved: true, feedback: $("#fb").value } }); box.innerHTML = ""; box.dataset.key = ""; });
   $("#ap-no").onclick = (e) => act(e.target, async () => {
     if (!$("#fb").value.trim()) { $("#fb").focus(); throw new Error("Describe the changes you want"); }
@@ -490,6 +495,7 @@ function renderTab() {
   const el = $("#tab");
   if (PV.tab === "files") return tabFiles(el);
   if (PV.tab === "preview") return tabPreview(el);
+  if (PV.tab === "pictures") return tabPictures(el);
   if (PV.tab === "publish") return tabPublish(el);
   return tabDetails(el);
 }
@@ -717,6 +723,134 @@ async function watchUpload(pid) {
   if (m.upload_status && !/^(done|error)/.test(m.upload_status)) setTimeout(() => watchUpload(pid), 2000);
 }
 
+// ---------- Pictures: the picture on screen for every narration line; confirm, replace (search / upload / auto)
+const SB = { filter: "all", marks: {}, busy: new Set() };
+async function tabPictures(el, keepScroll) {
+  const pid = PV.pid;
+  const y = keepScroll ? (el.querySelector(".sb-list") || {}).scrollTop : 0;
+  if (!(PV.files || []).length) refreshFiles();
+  if (!keepScroll) el.innerHTML = `<div class="spin"></div>`;
+  let sb;
+  try { sb = await api(`/api/projects/${pid}/storyboard`); } catch (e) { el.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  if (PV.tab !== "pictures" || PV.pid !== pid) return;
+  PV.sb = sb;
+  if (!sb.ready || !sb.lines.length) {
+    el.innerHTML = `<div class="empty">No scenes yet. The pictures for every narration line appear here once the agent has built film.json (Scene stage).</div>${sbConfirmToggle(sb)}`;
+    bindConfirmToggle(el); return;
+  }
+  const weakOf = (l) => !l.manual && l.score !== undefined && l.score !== null && l.score < 2;
+  const none = (l) => !l.pics.some((x) => x.src || x.type === "map");
+  const weak = sb.lines.filter(weakOf).length, empty = sb.lines.filter(none).length, missing = sb.lines.filter((l) => l.pics.some((x) => !x.exists)).length;
+  const shown = sb.lines.filter((l) => SB.filter === "weak" ? weakOf(l) || none(l) || l.pics.some((x) => !x.exists) : SB.filter === "marked" ? SB.marks[l.id] : true);
+  const marked = Object.keys(SB.marks).filter((k) => SB.marks[k]);
+  const state = sb.approved ? `<span class="pill done">✓ Confirmed</span>` : sb.waiting ? `<span class="pill awaiting_approval">✋ Waiting for you</span>` : `<span class="pill idle">Not confirmed</span>`;
+  el.innerHTML = `<div class="sb-head">
+      <div class="grow"><b>${sb.lines.length} lines</b> ${state}
+        <div class="hint">${weak ? `<span class="warn">${weak} weak match${weak > 1 ? "es" : ""}</span> · ` : sb.reviewed_at ? "AI check: all lines match · " : "Not checked by the AI yet · "}${empty ? `<span class="warn">${empty} with no picture</span> · ` : ""}${missing ? `<span class="warn">${missing} missing file${missing > 1 ? "s" : ""}</span> · ` : ""}Click a picture to replace it.</div></div>
+      <select id="sb-filter" class="sm"><option value="all">All lines</option><option value="weak">Needs attention</option><option value="marked">Marked for the agent</option></select>
+      <button class="sm" id="sb-auto" ${weak + empty ? "" : "disabled"} title="For each weak or empty line: search Commons/Openverse, let the AI pick the best match and place it">✨ Auto-fix ${weak + empty || ""} line${weak + empty === 1 ? "" : "s"}</button>
+      <button class="sm" id="sb-agent" ${marked.length ? "" : "disabled"} title="Send the marked lines and your notes to the agent">🤖 Ask agent (${marked.length})</button>
+      <button class="sm ghost" id="sb-ref" title="Reload (after the agent changed pictures)">↻</button>
+      <button class="sm primary" id="sb-ok">${sb.approved ? "✓ Confirmed" : "✓ Confirm pictures"}</button></div>
+    <div class="sb-list">${shown.map((l) => sbRow(pid, l)).join("") || `<div class="empty">Nothing here.</div>`}</div>${sbConfirmToggle(sb)}`;
+  $("#sb-filter", el).value = SB.filter;
+  $("#sb-ref", el).onclick = () => tabPictures(el, true);
+  $("#sb-filter", el).onchange = (e) => { SB.filter = e.target.value; tabPictures(el); };
+  const list = $(".sb-list", el); if (keepScroll) list.scrollTop = y;
+  const lineOf = (id) => sb.lines.find((l) => l.id === id);
+  $$("[data-rep]", el).forEach((b) => (b.onclick = () => { const [id, ref] = b.dataset.rep.split("|"); replaceModal(pid, lineOf(id), ref === "" ? null : ref); }));
+  $$("[data-add]", el).forEach((b) => (b.onclick = () => replaceModal(pid, lineOf(b.dataset.add), null)));
+  $$("[data-autoline]", el).forEach((b) => (b.onclick = (e) => act(e.target, async () => { const r = await sbAuto(pid, b.dataset.autoline); toast(`${b.dataset.autoline}: ${r.title}`); tabPictures(el, true); })));
+  $$("[data-mark]", el).forEach((c) => (c.onchange = () => { const id = c.dataset.mark; SB.marks[id] = c.checked ? (SB.marks[id] || " ") : null; const n = $(`[data-note="${id}"]`, el); n.style.display = c.checked ? "" : "none"; if (c.checked) n.focus(); const k = Object.keys(SB.marks).filter((x) => SB.marks[x]).length; $("#sb-agent", el).disabled = !k; $("#sb-agent", el).textContent = `🤖 Ask agent (${k})`; }));
+  $$("[data-note]", el).forEach((t) => (t.oninput = () => { SB.marks[t.dataset.note] = t.value || " "; }));
+  $$("[data-view]", el).forEach((im) => (im.onclick = () => window.open(rawUrl(pid, im.dataset.view), "_blank")));
+  $("#sb-auto", el).onclick = (e) => act(e.target, async () => {
+    const todo = sb.lines.filter((l) => weakOf(l) || none(l));
+    let ok = 0, fail = 0;
+    for (const l of todo) {
+      if (PV.pid !== pid) return;
+      e.target.innerHTML = `<span class="spin"></span> ${ok + fail + 1}/${todo.length}`;
+      try { await sbAuto(pid, l.id); ok++; } catch (err) { fail++; toast(`${l.id}: ${err.message}`, true); }
+    }
+    toast(`Auto-fix: ${ok} replaced${fail ? `, ${fail} failed` : ""}. Check them, then confirm.`);
+    tabPictures(el, true);
+  });
+  $("#sb-agent", el).onclick = (e) => act(e.target, async () => {
+    const notes = Object.keys(SB.marks).filter((k) => SB.marks[k]).map((k) => ({ line: k, note: String(SB.marks[k]).trim() }));
+    await api(`/api/projects/${pid}/storyboard/ask-agent`, { method: "POST", body: { notes } });
+    SB.marks = {}; toast("Sent to the agent"); tabPictures(el, true);
+  });
+  $("#sb-ok", el).onclick = (e) => act(e.target, async () => {
+    if (missing && !confirm(`${missing} line(s) point to a missing file. Confirm anyway?`)) return;
+    await api(`/api/projects/${pid}/storyboard/approve`, { method: "POST" });
+    toast(sb.waiting ? "Pictures confirmed: the agent continues" : "Pictures confirmed"); tabPictures(el, true);
+  });
+  bindConfirmToggle(el);
+}
+function sbConfirmToggle(sb) {
+  return `<label class="hint sb-toggle"><input type="checkbox" id="sb-confirm" ${sb.confirm ? "checked" : ""}> Ask me to confirm the pictures before the agent renders (all films)</label>`;
+}
+function bindConfirmToggle(el) {
+  const c = $("#sb-confirm", el);
+  if (c) c.onchange = () => act(null, async () => { await api("/api/storyboard/settings", { method: "PUT", body: { confirm: c.checked } }); toast(c.checked ? "The agent will ask you to confirm pictures" : "Pictures won't need confirmation"); });
+}
+async function sbAuto(pid, line) { return api(`/api/projects/${pid}/storyboard/auto`, { method: "POST", body: { line } }); }
+function sbRow(pid, l) {
+  const sc = l.manual ? ["ok", "✓ you picked"] : l.score === 2 ? ["ok", "✓ matches"] : l.score === 1 ? ["mid", "~ generic"] : l.score === 0 ? ["bad", "✗ no match"] : ["", "not checked"];
+  const pics = l.pics.filter((x) => x.src || x.type === "map");
+  const mm = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+  const pic = (x) => {
+    const tip = esc(`${x.type}${x.ref === "bg" ? " (whole scene)" : ""}: ${x.desc || x.src || ""}${x.lines > 1 ? ` · on ${x.lines} lines` : ""}`);
+    if (x.type === "map") return `<div class="sb-pic map" title="${tip}"><span>🗺</span><small>${esc(x.desc)}</small></div>`;
+    const media = !x.exists ? `<span class="miss">missing<br>${esc(x.src.split("/").pop())}</span>` : x.video ? `<video src="${rawUrl(pid, x.src)}#t=1" preload="metadata" muted></video><i>▶</i>` : `<img loading="lazy" src="/api/projects/${pid}/raw?path=${encodeURIComponent(x.src)}" data-view="${esc(x.src)}">`;
+    return `<div class="sb-pic ${x.ref === "bg" ? "bg" : ""}" title="${tip}">${media}<button class="sm" data-rep="${esc(l.id)}|${x.ref}">Replace</button>${x.ref === "bg" ? `<em>background</em>` : x.lines > 1 ? `<em>${x.lines} lines</em>` : ""}</div>`;
+  };
+  return `<div class="sb-row ${sc[0] === "bad" || !pics.length ? "weak" : ""}">
+    <div class="sb-txt"><div class="sb-meta"><b>${esc(l.id)}</b> <span class="hint">${mm(l.at)} · scene ${esc(l.scene)}</span> <span class="sb-score ${sc[0]}">${sc[1]}</span></div>
+      <div class="sb-line">${esc(l.text)}</div>${l.why && !l.manual && l.score < 2 ? `<div class="hint">AI: ${esc(l.why)}${l.search ? ` · try “${esc(l.search)}”` : ""}</div>` : ""}
+      <div class="sb-acts"><button class="sm" data-autoline="${esc(l.id)}">✨ Auto</button><button class="sm" data-add="${esc(l.id)}">＋ Add picture</button>
+        <label class="hint"><input type="checkbox" data-mark="${esc(l.id)}" ${SB.marks[l.id] ? "checked" : ""}> mark for agent</label></div>
+      <input class="sm" data-note="${esc(l.id)}" placeholder="What should this line show? (for the agent)" value="${esc(String(SB.marks[l.id] || "").trim())}" style="display:${SB.marks[l.id] ? "" : "none"}"></div>
+    <div class="sb-pics">${pics.map(pic).join("") || `<div class="sb-pic none">no picture<button class="sm" data-add="${esc(l.id)}">＋ Add</button></div>`}</div></div>`;
+}
+function replaceModal(pid, l, ref) {
+  const cur = ref !== null ? l.pics.find((x) => String(x.ref) === String(ref)) : null;
+  const own = (PV.files || []).filter((f) => /^(images|videos|uploads)\//.test(f.path) && (isImg(f.path) || isVid(f.path))).map((f) => f.path);
+  modal(`<h2>${cur ? "Replace picture" : "Add a picture"} · ${esc(l.id)}</h2>
+    <div class="md" style="margin-bottom:8px">“${esc(l.text)}”</div>
+    ${cur && cur.ref === "bg" ? `<div class="hint warn">This is the scene's background: it changes for every line of scene ${esc(l.scene)}. To change only this line, close and use “＋ Add picture”.</div>` : cur && cur.lines > 1 ? `<div class="hint">This picture is on screen for ${cur.lines} lines; replacing it changes all of them.</div>` : ""}
+    <div class="tabs sm" id="rp-tabs"><button data-k="search" class="on">🔎 Search free pictures</button><button data-k="upload">⬆ Upload</button><button data-k="own">📁 This film's files (${own.length})</button></div>
+    <div id="rp-search"><div style="display:flex;gap:6px"><input id="rp-q" value="${esc(l.search || "")}" placeholder="What should the picture show? (English works best)"><button class="primary" id="rp-go">Search</button></div>
+      <div class="hint">Wikimedia Commons and Openverse, free licences only (credits are added automatically).</div><div class="rp-grid" id="rp-res"></div></div>
+    <div id="rp-upload" style="display:none"><input type="file" id="rp-file" accept="image/*,video/mp4,video/webm,video/quicktime"><div class="hint">Use pictures you have the rights to. Saved to images/.</div><button class="primary" id="rp-up" style="margin-top:8px">Upload & use</button></div>
+    <div id="rp-own" style="display:none"><div class="rp-grid">${own.map((f) => `<button class="rp-c" data-own="${esc(f)}" title="${esc(f)}">${isImg(f) ? `<img loading="lazy" src="/api/projects/${pid}/raw?path=${encodeURIComponent(f)}">` : `<span>▶ ${esc(f.split("/").pop())}</span>`}</button>`).join("") || `<div class="hint">No pictures in this film yet.</div>`}</div></div>
+    <div class="actions"><button data-close>Close</button></div>`, (m, close) => {
+    const done = async (body, btn) => act(btn, async () => {
+      await api(`/api/projects/${pid}/storyboard/place`, { method: "POST", body: { line: l.id, sceneIdx: l.sceneIdx, ref, ...body } });
+      close(); toast(`Picture placed on ${l.id}`); refreshFiles(); tabPictures($("#tab"), true);
+    });
+    $$("#rp-tabs button", m).forEach((b) => (b.onclick = () => { $$("#rp-tabs button", m).forEach((x) => x.classList.toggle("on", x === b)); ["search", "upload", "own"].forEach((k) => ($(`#rp-${k}`, m).style.display = k === b.dataset.k ? "" : "none")); }));
+    const go = (e) => act(e && e.target, async () => {
+      const q = $("#rp-q", m).value.trim(); if (!q) { $("#rp-q", m).focus(); return; }
+      const res = $("#rp-res", m); res.innerHTML = `<div class="spin"></div>`;
+      const items = await api(`/api/projects/${pid}/image-search?q=${encodeURIComponent(q)}`);
+      res.innerHTML = items.map((x, i) => `<button class="rp-c" data-i="${i}" title="${esc(`${x.title}\n${x.license} · ${x.author || ""}\n${x.w}×${x.h}${x.desc ? "\n" + x.desc : ""}`)}"><img loading="lazy" referrerpolicy="no-referrer" src="${esc(x.thumb)}"><small>${esc(x.source === "commons" ? "Commons" : "Openverse")} · ${esc(x.license)}</small></button>`).join("") || `<div class="hint">Nothing found. Try simpler words: a name, a place, a year.</div>`;
+      $$("[data-i]", res).forEach((b) => (b.onclick = () => { const x = items[+b.dataset.i]; done({ pick: { source: x.source, id: x.id } }, b); }));
+    });
+    $("#rp-go", m).onclick = go;
+    $("#rp-q", m).addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
+    if (!$("#rp-q", m).value) $("#rp-q", m).value = String(l.text).split(/\s+/).slice(0, 8).join(" ");
+    else go();
+    $("#rp-up", m).onclick = (e) => act(e.target, async () => {
+      const f = $("#rp-file", m).files[0]; if (!f) throw new Error("Choose a file");
+      const fd = new FormData(); fd.append("files", f); fd.append("dir", isVid(f.name) ? "videos" : "images");
+      const up = await api(`/api/projects/${pid}/upload`, { method: "POST", body: fd });
+      await done({ src: up.saved[0] });
+    });
+    $$("[data-own]", m).forEach((b) => (b.onclick = () => done({ src: b.dataset.own }, b)));
+  });
+}
+
 function tabDetails(el) {
   const p = PV.project;
   el.innerHTML = `<label>Title</label><input id="d-title" value="${esc(p.title)}">
@@ -748,10 +882,17 @@ const CAL = { y: new Date().getFullYear(), m: new Date().getMonth() };
 async function viewIdeas() {
   const main = shell("ideas", `<div class="top"><div class="grow"><h1>Ideas & calendar</h1><div class="sub">Plan your pipeline. Drag ideas between columns, set a release date, turn any idea into a film.</div></div>
     <button id="bs">✨ Brainstorm ideas</button><button class="primary" id="add">＋ Add idea</button></div>
+    <section class="card trends"><div class="top" style="margin:0 0 8px"><div class="grow"><h2 style="margin:0">🔥 Trending now</h2><div class="hint">What people search and read today (Google Trends, Wikipedia, YouTube) and round anniversaries this week, turned into documentary ideas for your channel.</div></div></div>
+      <div class="tr-ctl"><select id="tr-geo" class="sm">${[["IN", "India"], ["US", "United States"], ["GB", "United Kingdom"], ["CA", "Canada"], ["AU", "Australia"], ["PK", "Pakistan"], ["BD", "Bangladesh"], ["NP", "Nepal"], ["AE", "UAE"], ["SG", "Singapore"], ["DE", "Germany"], ["FR", "France"], ["JP", "Japan"], ["BR", "Brazil"]].map(([k, t]) => `<option value="${k}">${t}</option>`).join("")}</select>
+        <select id="tr-lang" class="sm"><option value="en">Wikipedia: English</option><option value="hi">Wikipedia: Hindi</option></select>
+        <input id="tr-q" class="sm" placeholder="Theme (optional): e.g. space, Indian history, geopolitics, crime">
+        <button class="primary sm" id="tr-go">🔎 Find trending ideas</button></div>
+      <div id="tr-out"></div></section>
     <div class="kanban" id="kb"></div><hr>
     <div class="top" style="margin-bottom:12px"><h2 class="grow" id="cal-title" style="margin:0"></h2><button class="sm" id="cp">‹</button><button class="sm" id="ct">Today</button><button class="sm" id="cn">›</button></div>
     <div class="cal" id="cal"></div>`);
   $("#add").onclick = () => ideaModal({});
+  initTrends();
   $("#bs").onclick = () => modal(`<h2>Brainstorm ideas</h2><label>Theme or direction (optional)</label><input id="b-theme" placeholder="e.g. forgotten engineering disasters, 1920s gangsters, space race">
     <label>How many</label><select id="b-n"><option>5</option><option selected>8</option><option>12</option></select>
     <div class="actions"><button data-close>Cancel</button><button class="primary" id="b-go">Generate</button></div>`, (m, close) => {
@@ -761,6 +902,42 @@ async function viewIdeas() {
   $("#cn").onclick = () => { CAL.m++; if (CAL.m > 11) { CAL.m = 0; CAL.y++; } drawCal(); };
   $("#ct").onclick = () => { CAL.y = new Date().getFullYear(); CAL.m = new Date().getMonth(); drawCal(); };
   drawIdeas();
+}
+
+
+// ---------- trending topics → documentary ideas
+async function initTrends() {
+  try { const pref = JSON.parse(localStorage.getItem("trendPrefs") || "{}"); if (pref.geo) $("#tr-geo").value = pref.geo; if (pref.lang) $("#tr-lang").value = pref.lang; if (pref.q) $("#tr-q").value = pref.q; } catch (_) {}
+  const run = (refresh) => act($("#tr-go"), async () => {
+    const geo = $("#tr-geo").value, lang = $("#tr-lang").value, q = $("#tr-q").value.trim();
+    try { localStorage.setItem("trendPrefs", JSON.stringify({ geo, lang, q })); } catch (_) {}
+    $("#tr-out").innerHTML = `<div class="hint"><span class="spin"></span> Reading today's trends and asking the AI which ones make good documentaries… (20–60 s)</div>`;
+    try { drawTrends(await api(`/api/trends?geo=${geo}&lang=${lang}&q=${encodeURIComponent(q)}${refresh ? "&refresh=1" : ""}`)); }
+    catch (e) { $("#tr-out").innerHTML = `<div class="hint warn">${esc(e.message)}</div>`; throw e; }
+  });
+  $("#tr-go").onclick = () => run(false);
+  $("#tr-q").addEventListener("keydown", (e) => { if (e.key === "Enter") run(false); });
+  window._trRefresh = () => run(true);
+  try { const c = await api("/api/trends?cached=1"); if (c && c.ideas && $("#tr-out")) drawTrends(c); } catch (_) {}
+}
+function drawTrends(d) {
+  const out = $("#tr-out"); if (!out) return;
+  const age = Math.round((Date.now() - d.at) / 60000);
+  const src = { google: "Google Trends", wikipedia: "Wikipedia", anniversary: "Anniversary", youtube: "YouTube", theme: "Your theme" };
+  const errs = Object.entries(d.errors || {}).filter(([k]) => k !== "youtube" || !/not connected/.test(d.errors.youtube));
+  out.innerHTML = `<div class="hint" style="margin:4px 0 10px">${d.ideas.length} ideas · ${d.geo}${d.theme ? ` · “${esc(d.theme)}”` : ""} · ${age < 2 ? "just now" : `${age} min ago`} <a href="#" id="tr-ref">↻ refresh</a>${errs.length ? ` · <span class="warn">couldn't read ${errs.map(([k]) => k).join(", ")}</span>` : ""}${(d.errors || {}).youtube && /not connected/.test(d.errors.youtube) ? ` · connect YouTube in Settings to include YouTube trends` : ""}</div>
+    <div class="tr-grid">${d.ideas.map((i, k) => `<div class="tr-card"><div class="tr-top"><span class="tr-score s${i.score >= 8 ? "hi" : i.score >= 6 ? "mid" : "lo"}">${i.score}/10</span><span class="tr-src">${esc(src[i.source] || i.source || "")}${i.lifespan ? ` · ${esc(i.lifespan)}` : ""}</span></div>
+      <b>${esc(i.title)}</b><p>${esc(i.topic || "")}</p>
+      ${i.why_now ? `<div class="hint">⏰ ${esc(i.why_now)}</div>` : ""}${i.visuals ? `<div class="hint">🖼 ${esc(i.visuals)}</div>` : ""}${i.hook ? `<div class="hint">🎣 “${esc(i.hook)}”</div>` : ""}
+      <div class="tr-acts"><button class="sm" data-save="${k}">＋ Save idea</button><button class="sm primary" data-film="${k}">🎞 Make film</button></div></div>`).join("")}</div>
+    <details class="tr-raw"><summary>Raw trends</summary><div class="tr-cols">
+      ${[["Google Trends", (d.raw.google || []).map((x) => [x.title + (x.traffic ? ` · ${x.traffic}` : ""), x.url])], ["Wikipedia most read", (d.raw.wikipedia || []).map((x) => [`${x.title} · ${(x.views || 0).toLocaleString()}`, x.url])],
+         ["Anniversaries (7 days)", (d.raw.anniversaries || []).map((x) => [`${x.date.slice(5)} · ${x.years} yrs: ${x.title}`, x.url])], ["YouTube", (d.raw.youtube || []).map((x) => [`${x.title} — ${x.channel}`, x.url])]]
+        .map(([t, rows]) => `<div><h4>${t}</h4>${rows.length ? `<ol>${rows.slice(0, 25).map(([a, u]) => `<li>${u ? `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(a)}</a>` : esc(a)}</li>`).join("")}</ol>` : `<div class="hint">—</div>`}</div>`).join("")}</div></details>`;
+  $("#tr-ref").onclick = (e) => { e.preventDefault(); window._trRefresh && window._trRefresh(); };
+  const notes = (i) => [i.topic, i.why_now && `Why now: ${i.why_now}`, i.hook && `Hook: ${i.hook}`, i.visuals && `Visuals: ${i.visuals}`].filter(Boolean).join("\n");
+  $$("[data-save]", out).forEach((b) => (b.onclick = () => act(b, async () => { const i = d.ideas[+b.dataset.save]; await api("/api/ideas", { method: "POST", body: { title: i.title, notes: notes(i) } }); b.textContent = "✓ Saved"; b.disabled = true; drawIdeas(); })));
+  $$("[data-film]", out).forEach((b) => (b.onclick = () => { const i = d.ideas[+b.dataset.film]; newFilmModal({ title: i.title, notes: notes(i) }); }));
 }
 
 let IDEAS = [];

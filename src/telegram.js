@@ -144,9 +144,9 @@ function statusOf(p) {
 const fmtSize = (b) => (b > 1e6 ? `${(b / 1e6).toFixed(1)} MB` : b > 1e3 ? `${Math.round(b / 1e3)} KB` : `${b} B`);
 const btn = (text, data, url) => (url ? { text, url } : { text, callback_data: String(data).slice(0, 64) });
 const kb = (...rows) => ({ inline_keyboard: rows.filter((r) => r && r.length) });
-function appLinkRow(pid) {
+function appLinkRow(pid, tab) {
   const base = youtube.publicUrl();
-  return base.startsWith('https://') ? [btn('🌐 Open in web app', null, `${base}/#/films/${pid}`)] : null;
+  return base.startsWith('https://') ? [btn(tab === 'pictures' ? '🖼 Check pictures in the app' : '🌐 Open in web app', null, `${base}/#/films/${pid}${tab ? `?tab=${tab}` : ''}`)] : null;
 }
 
 // ---------------------------------------------------------------- sending
@@ -577,7 +577,7 @@ async function notifyEvent(ev) {
     try {
       if (ev.kind === 'approval') {
         await send(chat, `✋ <b>${line}: needs your approval</b>\n\n<b>${e(meta.title)}</b>\n\n${mdToHtml(meta.summary)}\n\nReply with a message to request changes, or tap a button.`,
-          kb([btn('✓ Approve & continue', `ap:${pid}:y`), btn('✎ Request changes', `ap:${pid}:n`)], appLinkRow(pid)));
+          kb([btn('✓ Approve & continue', `ap:${pid}:y`), btn('✎ Request changes', `ap:${pid}:n`)], appLinkRow(pid, meta.kind === 'pictures' ? 'pictures' : null)));
         const files = (meta.files || []).slice(0, 12).map((rel) => { try { return agent.safePath(p, rel); } catch (_) { return null; } }).filter((f) => f && fs.existsSync(f) && fs.statSync(f).isFile());
         const imgs = files.filter((f) => /\.(png|jpe?g|webp)$/i.test(f));
         if (imgs.length) await sendImages(chat, imgs);

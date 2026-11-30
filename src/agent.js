@@ -94,7 +94,8 @@ const TOOLS = [
   { name: 'set_stage', description: 'Tell the app which stage you are in: story, voice, images, scene, review, render.',
     parameters: { type: 'object', properties: { stage: { type: 'string', enum: STAGES.slice(0, -1) }, note: { type: 'string' } }, required: ['stage'] } },
   { name: 'request_approval', description: 'Pause and ask the user to approve (beat table, look, 30-second draft) or decide something. Work stops until they answer; the answer comes back as this tool\'s result. List the files to show them.',
-    parameters: { type: 'object', properties: { title: { type: 'string' }, summary: { type: 'string', description: 'markdown' }, files: { type: 'array', items: { type: 'string' } } }, required: ['title', 'summary'] } },
+    parameters: { type: 'object', properties: { title: { type: 'string' }, summary: { type: 'string', description: 'markdown' }, files: { type: 'array', items: { type: 'string' } },
+      kind: { type: 'string', enum: ['pictures', 'other'], description: '"pictures" = ask the user to confirm the picture for every narration line in the Pictures tab (required before rendering)' } }, required: ['title', 'summary'] } },
   { name: 'finish', description: 'Call when the final film is rendered.',
     parameters: { type: 'object', properties: { summary: { type: 'string' }, video: { type: 'string' }, srt: { type: 'string' } }, required: ['summary', 'video'] } },
 ];
@@ -217,7 +218,11 @@ ${tts.UPLOAD_PROVIDERS.has(t.provider) ? '- The voice-over is recorded OUTSIDE t
 
 ## Working notes
 - Renders take time on this server: use stills and contact sheets to review, a 30-second draft for approval,
-  and the full render only once at the end.
+  and the full render only once at the end.${require('./storyboard').confirmOn() ? `
+- Pictures check: after the scenes are built and review_visuals is clean, BEFORE render_draft, call request_approval
+  with kind "pictures" (title "Confirm the pictures", files: a contact sheet). The user checks the picture on every
+  narration line in the app's Pictures tab and may replace some. When they approve, read film.json again (pictures
+  may have changed) and continue. Changing a picture later needs a new confirmation before rendering.` : ''}
 - Keep chat messages short; the user sees your tool activity.
 
 ==================== GUIDE ====================
@@ -284,10 +289,21 @@ function respondApproval(pid, approved, feedback = '', alreadyLogged = false) {
     : `The user requested CHANGES: ${feedback || '(no details)'}. Make them, then ask for approval again.`;
   if (!alreadyLogged) store.addEvent(pid, 'user', (approved ? 'Approved' : 'Changes requested') + (feedback ? `: ${feedback}` : ''));
   if (approved) store.updateProject(pid, { approved: [...(p.approved || []), { title: pending.title, at: new Date().toISOString() }].slice(-30) });
+  if (approved && pending.kind === 'pictures') store.updateProject(pid, { pictures_approved_sig: require('./storyboard').signature(projectRoot(p)), pictures_approved_at: Date.now() });
   store.addMessage(pid, { role: 'tool', tool_call_id: pending.tool_call_id, name: 'request_approval', content });
   store.updateProject(pid, { pending: null, status: 'idle' });
   start(pid);
   return 'resumed';
+}
+
+// The user confirms the picture for every line before anything is rendered (Settings: can be switched off)
+function picturesGate(p, root) {
+  const sb = require('./storyboard');
+  if (!sb.confirmOn()) return null;
+  const pr = store.getProject(p.id);
+  if (sb.approved(pr, root)) return null;
+  const again = !!pr.pictures_approved_sig;
+  return { content: `Not rendered: the user must confirm the pictures first${again ? ' (they changed since the last confirmation)' : ''}. Call request_approval with kind "pictures", title "Confirm the pictures", a short summary of what is shown, and files: a contact sheet (render_contact_sheet first if you have none). Then wait for the answer.` };
 }
 
 // Typing slips in the title/topic ("who id dhruv rathi") would end up in the narration and on screen:
@@ -634,10 +650,12 @@ async function executeTool(r, p, name, a) {
       if (!pr.visuals_reviewed_at || pr.visuals_reviewed_at < fm) {
         if (pr.visuals_nag !== fm) { store.updateProject(p.id, { visuals_nag: fm }); return { content: 'Before the draft: run review_visuals to check that each line shows what it talks about, and fix the weak lines. (Call render_draft again to skip.)' }; }
       }
+      { const stop = picturesGate(p, root); if (stop) return stop; }
       { const stop = await ensureAudio(r, p, root); if (stop) return stop; }
       return { content: fmtResult(await render(r, p, 'film', { quality: 'draft', from: a.from || 0, to: a.to }, 'draft')) };
     }
     case 'render_final': {
+      { const stop = picturesGate(p, root); if (stop) return stop; }
       // never render a film with silent stretches: retry the voice, else stop
       { const stop = await ensureAudio(r, p, root); if (stop) return stop; }
       return { content: fmtResult(await render(r, p, 'film', { quality: 'final' }, 'final render')) };
@@ -755,7 +773,9 @@ async function loop(r) {
             store.addEvent(pid, 'system', `Script too short (${words} of ~${want} words): the agent is expanding it before asking you.`);
             continue;
           }
-          const pending = { tool_call_id: tc.id, title: a.title || 'Approval needed', summary: a.summary || '', files: a.files || [] };
+          const kind = a.kind === 'pictures' || /\bpictures?\b|\bimages?\b|storyboard/i.test(a.title || '') && /confirm|check|approve/i.test(a.title || '') ? 'pictures' : undefined;
+          const pending = { tool_call_id: tc.id, title: a.title || 'Approval needed', summary: a.summary || '', files: a.files || [], ...(kind ? { kind } : {}) };
+          if (kind) pending.summary = `${pending.summary}\n\nOpen the film's **Pictures** tab to see the picture for every line, replace any (upload, search or Auto), then approve there.`.trim();
           store.updateProject(pid, { pending, status: 'awaiting_approval' });
           store.addEvent(pid, 'approval', pending.title, pending);
           paused = true;

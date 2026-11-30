@@ -88,7 +88,7 @@ const FREE = /^(public domain|pd|cc0|cc by|cc-by|cc by-sa|cc-by-sa|no restrictio
 async function commonsSearch(query, limit = 12) {
   const url = 'https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrnamespace=6' +
     `&gsrlimit=${Math.min(30, limit)}&gsrsearch=${encodeURIComponent(query + ' filetype:bitmap')}` +
-    '&prop=imageinfo&iiprop=url|size|mime|extmetadata';
+    '&prop=imageinfo&iiprop=url|size|mime|extmetadata&iiurlwidth=360';
   const d = await getJson(url);
   const pages = Object.values((d.query && d.query.pages) || {}).sort((a, b) => (a.index || 0) - (b.index || 0));
   const out = [];
@@ -100,7 +100,7 @@ async function commonsSearch(query, limit = 12) {
     out.push({
       title: p.title, width: ii.width, height: ii.height, license: lic, free: FREE.test(lic),
       author: stripHtml(md.Artist?.value || '').slice(0, 120), date: stripHtml(md.DateTimeOriginal?.value || '').slice(0, 40),
-      description: stripHtml(md.ImageDescription?.value || '').slice(0, 220), page: ii.descriptionurl,
+      description: stripHtml(md.ImageDescription?.value || '').slice(0, 220), page: ii.descriptionurl, thumb: ii.thumburl || '',
     });
   }
   return out;

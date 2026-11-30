@@ -283,6 +283,56 @@ r.post('/api/projects/:id/upload', async (req, res, { id }) => {
   json(res, { saved });
 });
 
+// ---------------------------------------------------------------- pictures storyboard (confirm before rendering)
+const storyboard = require('./storyboard');
+r.get('/api/projects/:id/storyboard', async (req, res, { id }) => { const p = projectOr404(id); json(res, await storyboard.build(p, root(p))); });
+r.get('/api/projects/:id/image-search', async (req, res, { id }) => {
+  const p = projectOr404(id);
+  const q = String(req.query.q || '').trim();
+  if (!q) throw new HttpError(400, 'Type what the picture should show');
+  json(res, await storyboard.search(q, { aspect: p.aspect === '9:16' ? 'tall' : '' }));
+});
+r.post('/api/projects/:id/storyboard/place', async (req, res, { id }) => {
+  const p = projectOr404(id);
+  const b = await jsonBody(req);
+  let src = b.src;
+  try {
+    if (b.pick) src = await storyboard.fetchPick(root(p), b.pick.source, b.pick.id);
+    if (src) agent.safePath(p, src);
+    json(res, { ...storyboard.place(p, root(p), { line: b.line, sceneIdx: b.sceneIdx, ref: b.ref, src }), src });
+  } catch (e) { throw e instanceof HttpError ? e : new HttpError(400, e.message); }
+});
+r.post('/api/projects/:id/storyboard/auto', async (req, res, { id }) => {
+  const p = projectOr404(id);
+  const b = await jsonBody(req);
+  try { json(res, await storyboard.autoPick(p, root(p), b.line)); } catch (e) { throw new HttpError(400, e.message); }
+});
+r.post('/api/projects/:id/storyboard/ask-agent', async (req, res, { id }) => {
+  const p = projectOr404(id);
+  const notes = ((await jsonBody(req)).notes || []).filter((n) => n && n.line);
+  if (!notes.length) throw new HttpError(400, 'Mark at least one line');
+  const text = `Change the pictures for these narration lines (find, download and show a matching picture, map or diagram on each line; keep the other lines as they are), then ask me to confirm the pictures again (request_approval kind "pictures"):\n${notes.map((n) => `- ${n.line}${n.note ? `: ${n.note}` : ''}`).join('\n')}`;
+  const pr = store.getProject(p.id);
+  json(res, { result: pr.status === 'awaiting_approval' ? agent.respondApproval(p.id, false, text) : agent.sendUserMessage(p.id, text) });
+});
+r.post('/api/projects/:id/storyboard/approve', async (req, res, { id }) => {
+  const p = projectOr404(id);
+  store.updateProject(p.id, { pictures_approved_sig: storyboard.signature(root(p)), pictures_approved_at: Date.now() });
+  const pr = store.getProject(p.id);
+  let result = 'confirmed';
+  if (pr.status === 'awaiting_approval' && pr.pending && pr.pending.kind === 'pictures') result = agent.respondApproval(p.id, true, 'Pictures confirmed in the Pictures tab.');
+  else store.addEvent(p.id, 'system', 'You confirmed the pictures.');
+  json(res, { result });
+});
+r.put('/api/storyboard/settings', async (req, res) => { const b = await jsonBody(req); store.setSetting('pictures_confirm', b.confirm !== false); json(res, { confirm: storyboard.confirmOn() }); });
+
+// ---------------------------------------------------------------- trending topics
+r.get('/api/trends', async (req, res) => {
+  if (req.query.cached === '1') return json(res, store.getSetting('trends_cache', null));
+  try { json(res, await require('./trends').find({ geo: req.query.geo, lang: req.query.lang, theme: req.query.q, refresh: req.query.refresh === '1' })); }
+  catch (e) { throw new HttpError(502, e.message); }
+});
+
 // ---------------------------------------------------------------- metadata + YouTube
 r.get('/api/projects/:id/metadata', (req, res, { id }) => { projectOr404(id); const m = store.getMeta(Number(id)); json(res, { ...m, upload: youtube.uploadSettings(m) }); });
 r.get('/api/youtube/playlists', async (req, res) => json(res, await youtube.playlists()));

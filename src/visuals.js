@@ -33,17 +33,21 @@ async function linesWithVisuals(root) {
   for (const sc of tl.scenes) {
     const bg = sc.background && typeof sc.background === 'object' ? sc.background : {};
     for (const l of sc.lines || []) {
-      const seen = [];
-      if (bg.image) seen.push(`background: ${describe(bg.image)}`);
-      if (bg.video) seen.push(`background video: ${describe(bg.video)}`);
-      for (const el of sc.elements || []) {
+      const seen = [], pics = [];
+      // pics: the same pictures as references into film.json (scene index + "bg" or element index), for the storyboard
+      if (bg.image) { seen.push(`background: ${describe(bg.image)}`); pics.push({ ref: 'bg', type: 'background', src: bg.image, desc: describe(bg.image), enter: 0 }); }
+      if (bg.video) { seen.push(`background video: ${describe(bg.video)}`); pics.push({ ref: 'bg', type: 'background video', src: bg.video, desc: describe(bg.video), enter: 0 }); }
+      (sc.elements || []).forEach((el, k) => {
         let at = 0, out_ = Infinity;
         try { at = sc.resolveAt(el.enter && el.enter.at != null ? el.enter.at : 0); } catch (_) { /* */ }
         try { if (el.exit && el.exit.at != null) out_ = sc.resolveAt(el.exit.at); } catch (_) { /* */ }
         // on screen for at least part of the line
-        if (at < l.start + l.dur - 0.3 && out_ > l.start + 0.3) { const d = visualDesc(el, describe); if (d) seen.push(d); }
-      }
-      out.push({ id: l.id, scene: sc.id, at: +(sc.start + l.start).toFixed(1), text: l.text, visuals: seen });
+        if (at < l.start + l.dur - 0.3 && out_ > l.start + 0.3) {
+          const d = visualDesc(el, describe);
+          if (d) { seen.push(d); pics.push({ ref: k, type: el.type, src: el.src || null, desc: el.type === 'map' ? d : describe(el.src), enter: +at.toFixed(2), own: Math.abs(at - l.start) < 0.6 }); }
+        }
+      });
+      out.push({ id: l.id, scene: sc.id, sceneIdx: sc.index, at: +(sc.start + l.start).toFixed(1), dur: +l.dur.toFixed(1), text: l.text, visuals: seen, pics });
     }
   }
   return out;
@@ -67,6 +71,7 @@ ${part.map((l) => `${l.id} (${l.at}s): "${l.text}"\n   on screen: ${l.visuals.le
     for (const r of (j && j.lines) || []) results.push(r);
   }
   const byId = new Map(results.map((r) => [r.id, r]));
+  try { fs.writeFileSync(path.join(root, 'visuals_review.json'), JSON.stringify({ at: Date.now(), lines: Object.fromEntries(results.map((r) => [r.id, { score: r.score, why: r.why, search: r.search }])) }, null, 1)); } catch (_) { /* optional */ }
   const weak = lines.map((l) => ({ ...l, ...(byId.get(l.id) || {}) })).filter((l) => (l.score ?? 2) < 2);
   const good = lines.length - weak.length;
   const report = [`Visual match: ${good} of ${lines.length} lines show what they talk about.`,
