@@ -48,6 +48,10 @@ class McpClient {
     if (/Wrong relay key|RELAY_KEY secret/.test(text)) throw new Error(`The AI Awaaz relay refused the request: ${/Wrong/.test(text) ? "the relay key in Settings → Narration voice doesn't match the worker's RELAY_KEY secret" : "the worker has no RELAY_KEY secret yet"}.`);
     if (r.status === 502 && /Relay could not reach/.test(text)) throw new Error(JSON.parse(text).error);
     if (r.status === 401 || r.status === 403) throw new Error('AI Awaaz rejected the API key (check it in Settings > Narration voice).');
+    if (r.status === 429) {
+      const ra = parseInt(r.headers.get('retry-after') || '', 10);
+      throw Object.assign(new Error(`MCP server error 429: too many requests${Number.isFinite(ra) ? `, please wait ${ra} seconds` : ''}. ${text.slice(0, 200)}`), { retryAfter: Number.isFinite(ra) ? ra : null, status: 429 });
+    }
     if (!r.ok) throw new Error(`MCP server error ${r.status}: ${text.slice(0, 300)}`);
     const msg = parseResponse(text, body.id, r.headers.get('content-type') || '');
     if (!msg) throw new Error(`MCP server sent no answer to ${method}.`);

@@ -70,7 +70,7 @@ function extraOptions() {
 
 // AI Awaaz allows a limited number of audios per minute (10 through Connect AI). Stay under it, and if it still
 // says "Please wait N seconds", wait and try again.
-const AWAAZ_PER_MIN = 9;
+const AWAAZ_PER_MIN = 8; // a little under the limit: each audio also needs a session request
 const awaazTimes = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function awaazPaced(fn) {
@@ -81,10 +81,11 @@ async function awaazPaced(fn) {
     awaazTimes.push(Date.now());
     try { return await fn(); }
     catch (e) {
-      const m = /audios? a minute|rate.?limit|too many|please wait\s+(\d+)\s*s/i.exec(e.message);
+      const m = /audios? a minute|rate.?limit|too many|\b429\b|please wait\s+(\d+)\s*s/i.exec(e.message);
       if (!m || attempt >= 6) throw e;
-      const wait = (/please wait\s+(\d+)/i.exec(e.message) || [])[1];
-      await sleep(Math.max(2, Number(wait || 0) + 1) * 1000 + attempt * 3000);
+      const wait = e.retryAfter || (/please wait\s+(\d+)/i.exec(e.message) || [])[1];
+      // the service's own wait time, else back off: 10, 20, 30, 45, 60, 60 s
+      await sleep(wait ? (Number(wait) + 1) * 1000 + attempt * 2000 : [10, 20, 30, 45, 60, 60][attempt] * 1000);
     }
   }
 }
