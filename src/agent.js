@@ -63,6 +63,8 @@ const TOOLS = [
     parameters: { type: 'object', properties: { query: { type: 'string', description: 'in English, concrete: e.g. "old propeller plane flying", "sand dunes wind"' }, orientation: { type: 'string' }, limit: { type: 'integer' } }, required: ['query'] } },
   { name: 'stock_video_download', description: 'Download a clip (id from stock_video_search, e.g. "archive:…", "commons:…", "nasa:…", "pexels:123") into videos/. Returns its length in seconds. Use it as a scene background {"video": "videos/x.mp4"} or a "clip" element. Credit added automatically.',
     parameters: { type: 'object', properties: { id: { type: 'string' }, save_as: { type: 'string' } }, required: ['id'] } },
+  { name: 'plan_pictures', description: 'Read the WHOLE script once: the AI lists the visual subjects of the film (people, places, events, objects, ideas, era) with the lines each covers, and a pool of pictures is downloaded per subject (picture_plan.json; shots.md is rewritten with the pictures each line can use). Run it in the Images stage once film.json has the narration. Takes a few minutes.',
+    parameters: { type: 'object', properties: {} } },
   { name: 'review_visuals', description: 'Check that every narration line SHOWS what it talks about: lists, per line, the pictures on screen while it is spoken and marks lines where they are unrelated or only generic, with a search query for the right picture. Run it after building the scenes and before render_draft, and fix every weak line (find and place the matching image, map or diagram so it appears on that line).',
     parameters: { type: 'object', properties: {} } },
   { name: 'tts_generate', description: 'Generate the narration audio for lines in film.json (narration ids) with the voice configured in Settings. Writes audio/<id>.mp3. Skips lines that already have audio unless force is true (use force after changing a line). Returns each line\'s length in seconds.',
@@ -181,6 +183,11 @@ You work only through your tools. Follow the guide below closely.
 - Target length: about ${fmtLen(p.duration_s || 90)} (≈ ${targetWords(p)} words of narration). Reach it: a film much
   shorter than this is not finished. ${(p.duration_s || 90) >= 240 && p.aspect !== '9:16' ? `Plan ${Math.max(3, Math.min(8, Math.round((p.duration_s || 90) / 90)))} chapters of about ${Math.round((p.duration_s || 90) / Math.max(3, Math.min(8, Math.round((p.duration_s || 90) / 90))) / 6) / 10} min each, and EXPLAIN (see "Explain, don't just tell").` : ''}
 - Look: ${p.look && p.look !== 'auto' ? p.look : 'choose the best look for the subject'}
+- Picture strategy: ${(() => { const st = require('./pictureplan').strategyOf(p); return st === 'line'
+    ? 'LINE BY LINE: write shots.md and search a specific picture for every narration line (as in the guide).'
+    : st === 'script'
+      ? 'WHOLE SCRIPT: in the Images stage call plan_pictures (it reads the whole script, downloads a picture pool per subject and writes shots.md). Use those pictures for every line; do not search line by line. Only for subjects where nothing was found, search broader words (the person, place, era, a map).'
+      : 'BOTH: in the Images stage first call plan_pictures (whole-script picture pool per subject, shots.md), then search line by line only where a line needs something more specific or got no pool picture. Then add video clips as usual.'; })()}
 - Format: ${p.aspect || '16:9'}${p.aspect === '9:16' ? `
 - THIS IS A YOUTUBE SHORT (vertical 1080x1920, watched on phones). Rules:
   - Hard limit 3 minutes (YouTube only counts vertical videos up to 3 min as Shorts); aim for the target length above.
@@ -623,6 +630,15 @@ async function executeTool(r, p, name, a) {
       }
       return { content: out.join('\n') };
     }
+    case 'plan_pictures': {
+      const pp = require('./pictureplan');
+      const strat = pp.strategyOf(store.getProject(p.id));
+      const plan = await pp.build(p, root);
+      const next = strat === 'script'
+        ? 'Strategy "whole script": build every scene from this pool (shots.md says which pictures each line can use). For the lines with no pool picture, use a broader picture of the same subject, the era or a map rather than searching line by line.'
+        : 'Strategy "both": build scenes from this pool first, then search line by line (commons_search / openverse_search) ONLY for lines that need something more specific than their pool pictures, and for the lines with no pool picture.';
+      return { content: `${pp.summary(plan)}\n\n${next}` };
+    }
     case 'review_visuals': {
       const res = await require('./visuals').review(root, p.id);
       store.updateProject(p.id, { visuals_reviewed_at: Date.now(), visuals_weak: res.weak.length });
@@ -674,6 +690,12 @@ async function executeTool(r, p, name, a) {
     case 'set_stage': {
       // enough pictures before building scenes: about one per 8 s of film (Shorts: one per 4 s)
       if (a.stage === 'scene' && (p.stage === 'images' || p.stage === 'voice')) {
+        const pp = require('./pictureplan');
+        const prj = store.getProject(p.id);
+        if (pp.strategyOf(prj) !== 'line' && !pp.readPlan(root) && (prj.plan_blocks || 0) < 2) {
+          store.updateProject(p.id, { plan_blocks: (prj.plan_blocks || 0) + 1 });
+          return { content: 'Not yet: this film uses the whole-script picture strategy. Call plan_pictures first (it downloads a picture pool for every subject of the script), use its result, then set the stage again.' };
+        }
         const count = (d, re) => { try { return fs.readdirSync(path.join(root, d)).filter((f) => re.test(f)).length; } catch (_) { return 0; } };
         const have = count('images', /\.(jpe?g|png|webp|gif|svg)$/i) + count('videos', /\.(mp4|webm|mov)$/i) + count('uploads', /\.(jpe?g|png|webp|mp4|webm)$/i);
         const need = Math.ceil((p.duration_s || 90) / (p.aspect === '9:16' ? 4 : 8));

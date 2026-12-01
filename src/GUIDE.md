@@ -23,6 +23,10 @@ in `film.json`. The renderer turns it into a 1080p MP4 with captions, chapters a
      licensed files can be downloaded; credits are recorded automatically in `credits.md`.
    - Use the user's own uploads when they fit.
    - Never present invented or AI-made images as real archive photos of real people or events.
+   - **Picture strategy** (see "This film"): *whole script* / *both* start with `plan_pictures`: it reads the whole
+     script once, lists its subjects (people, places, events, objects, ideas, era) and downloads a pool of pictures
+     per subject, then rewrites `shots.md` with the pictures each line can use. Lines whose specific search would find
+     nothing still get a picture of their subject. With *both*, then search line by line where a line needs more.
    - **Shot list first** (`shots.md`): for every narration line write what it says and the exact picture that SHOWS
      it, then search for that specific thing, line by line, not just the film's topic. "All continents were once one
      supercontinent" needs a map of Pangaea (search "Pangaea supercontinent map"); "the engine weighed 82 kg" needs

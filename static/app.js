@@ -218,6 +218,7 @@ function newFilmModal(prefill = {}) {
     <div class="hint" id="f-short-hint" style="display:${prefill.aspect === "9:16" ? "" : "none"}">Vertical 1080×1920 for the Shorts feed: fast hook, big text, one photo per scene. YouTube counts vertical videos up to 3 minutes as Shorts; 45–60 s usually performs best.</div>
     <label>Language of the film</label><select id="f-lang">${languageOptions("")}</select>
     <div class="hint" id="f-eta"></div>
+    <label>Pictures</label><select id="f-pics"><option value="both">Both: whole-script picture pool + line by line (recommended)</option><option value="script">Whole script: one picture pool for all subjects of the script</option><option value="line">Line by line: a specific search for every line</option></select>
     <label>Look</label><select id="f-look">${Object.entries(LOOKS).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select>
     <div class="row"><div><label>AI provider</label><select id="f-prov">${providerOptions("")}</select></div>${combo("f-model", "Model", "", { load: true, empty: "(provider default)", ph: "exact model id" })}</div>
     <label style="display:flex;gap:8px;align-items:center;margin-top:14px"><input type="checkbox" id="f-auto" checked style="width:auto"> Start the agent right away</label>
@@ -240,7 +241,7 @@ function newFilmModal(prefill = {}) {
       const p = await api("/api/projects", { method: "POST", body: {
         title: $("#f-title", m).value, topic: $("#f-topic", m).value || $("#f-title", m).value, brief: $("#f-brief", m).value,
         duration_s: +$("#f-dur", m).value, aspect: $("#f-aspect", m).value, language: $("#f-lang", m).value, look: $("#f-look", m).value,
-        provider: $("#f-prov", m).value, model: $("#f-model", m).value, autostart: $("#f-auto", m).checked, idea_id: prefill.id || null } });
+        provider: $("#f-prov", m).value, model: $("#f-model", m).value, picture_strategy: $("#f-pics", m).value, autostart: $("#f-auto", m).checked, idea_id: prefill.id || null } });
       close(); location.hash = `#/films/${p.id}`;
     });
   });
@@ -735,8 +736,8 @@ async function tabPictures(el, keepScroll) {
   if (PV.tab !== "pictures" || PV.pid !== pid) return;
   PV.sb = sb;
   if (!sb.ready || !sb.lines.length) {
-    el.innerHTML = `<div class="empty">No scenes yet. The pictures for every narration line appear here once the agent has built film.json (Scene stage).</div>${sbConfirmToggle(sb)}`;
-    bindConfirmToggle(el); return;
+    el.innerHTML = `${sb.strategies ? sbPlanBar(sb) : ""}<div class="empty">No scenes yet. The pictures for every narration line appear here once the agent has built film.json (Scene stage).</div>${sbConfirmToggle(sb)}`;
+    bindConfirmToggle(el); bindPlanBar(el, sb, pid); return;
   }
   const weakOf = (l) => !l.manual && l.score !== undefined && l.score !== null && l.score < 2;
   const none = (l) => !l.pics.some((x) => x.src || x.type === "map");
@@ -752,6 +753,7 @@ async function tabPictures(el, keepScroll) {
       <button class="sm" id="sb-agent" ${marked.length ? "" : "disabled"} title="Send the marked lines and your notes to the agent">🤖 Ask agent (${marked.length})</button>
       <button class="sm ghost" id="sb-ref" title="Reload (after the agent changed pictures)">↻</button>
       <button class="sm primary" id="sb-ok">${sb.approved ? "✓ Confirmed" : "✓ Confirm pictures"}</button></div>
+    ${sbPlanBar(sb)}
     <div class="sb-list">${shown.map((l) => sbRow(pid, l)).join("") || `<div class="empty">Nothing here.</div>`}</div>${sbConfirmToggle(sb)}`;
   $("#sb-filter", el).value = SB.filter;
   $("#sb-ref", el).onclick = () => tabPictures(el, true);
@@ -785,7 +787,24 @@ async function tabPictures(el, keepScroll) {
     await api(`/api/projects/${pid}/storyboard/approve`, { method: "POST" });
     toast(sb.waiting ? "Pictures confirmed: the agent continues" : "Pictures confirmed"); tabPictures(el, true);
   });
-  bindConfirmToggle(el);
+  bindConfirmToggle(el); bindPlanBar(el, sb, pid);
+}
+function sbPlanBar(sb) {
+  const j = sb.job, pl = sb.plan;
+  const status = j && j.running ? `<span class="spin"></span> ${esc(j.msg)}`
+    : j && j.error ? `<span class="warn">Pool failed: ${esc(j.error)}</span>`
+    : pl ? `Pool: <b>${pl.pictures}</b> pictures for ${pl.subjects} subjects${pl.gaps ? ` · <span class="warn">${pl.gaps} line(s) without one</span>` : ""}` : "No whole-script pool yet";
+  return `<div class="sb-plan"><label>Pictures chosen by</label><select id="sb-strat" class="sm">${Object.entries(sb.strategies || {}).map(([k, t]) => `<option value="${k}" ${k === sb.strategy ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>
+    <span class="hint grow">${status}</span>
+    <button class="sm" id="sb-plan" ${j && j.running ? "disabled" : ""} title="Read the whole script, list its subjects and download several pictures for each (picture_plan.json, shots.md)">📚 ${pl ? "Rebuild" : "Build"} pool from whole script</button></div>`;
+}
+function bindPlanBar(el, sb, pid) {
+  const s = $("#sb-strat", el);
+  if (s) s.onchange = () => act(null, async () => { await api(`/api/projects/${pid}`, { method: "PATCH", body: { picture_strategy: s.value } }); toast(`Pictures: ${s.options[s.selectedIndex].text}`); });
+  const b = $("#sb-plan", el);
+  if (b) b.onclick = (e) => act(e.target, async () => { await api(`/api/projects/${pid}/picture-plan`, { method: "POST" }); toast("Building the picture pool (a few minutes)…"); tabPictures(el, true); });
+  clearTimeout(SB.poll);
+  if (sb.job && sb.job.running) SB.poll = setTimeout(() => { if (PV.tab === "pictures" && PV.pid === pid) tabPictures(el, true); }, 4000);
 }
 function sbConfirmToggle(sb) {
   return `<label class="hint sb-toggle"><input type="checkbox" id="sb-confirm" ${sb.confirm ? "checked" : ""}> Ask me to confirm the pictures before the agent renders (all films)</label>`;
@@ -807,7 +826,7 @@ function sbRow(pid, l) {
   };
   return `<div class="sb-row ${sc[0] === "bad" || !pics.length ? "weak" : ""}">
     <div class="sb-txt"><div class="sb-meta"><b>${esc(l.id)}</b> <span class="hint">${mm(l.at)} · scene ${esc(l.scene)}</span> <span class="sb-score ${sc[0]}">${sc[1]}</span></div>
-      <div class="sb-line">${esc(l.text)}</div>${l.why && !l.manual && l.score < 2 ? `<div class="hint">AI: ${esc(l.why)}${l.search ? ` · try “${esc(l.search)}”` : ""}</div>` : ""}
+      <div class="sb-line">${esc(l.text)}</div>${(l.subjects || []).length ? `<div class="hint">📚 ${l.subjects.map(esc).join(" · ")}</div>` : ""}${l.why && !l.manual && l.score < 2 ? `<div class="hint">AI: ${esc(l.why)}${l.search ? ` · try “${esc(l.search)}”` : ""}</div>` : ""}
       <div class="sb-acts"><button class="sm" data-autoline="${esc(l.id)}">✨ Auto</button><button class="sm" data-add="${esc(l.id)}">＋ Add picture</button>
         <label class="hint"><input type="checkbox" data-mark="${esc(l.id)}" ${SB.marks[l.id] ? "checked" : ""}> mark for agent</label></div>
       <input class="sm" data-note="${esc(l.id)}" placeholder="What should this line show? (for the agent)" value="${esc(String(SB.marks[l.id] || "").trim())}" style="display:${SB.marks[l.id] ? "" : "none"}"></div>
@@ -819,9 +838,10 @@ function replaceModal(pid, l, ref) {
   modal(`<h2>${cur ? "Replace picture" : "Add a picture"} · ${esc(l.id)}</h2>
     <div class="md" style="margin-bottom:8px">“${esc(l.text)}”</div>
     ${cur && cur.ref === "bg" ? `<div class="hint warn">This is the scene's background: it changes for every line of scene ${esc(l.scene)}. To change only this line, close and use “＋ Add picture”.</div>` : cur && cur.lines > 1 ? `<div class="hint">This picture is on screen for ${cur.lines} lines; replacing it changes all of them.</div>` : ""}
-    <div class="tabs sm" id="rp-tabs"><button data-k="search" class="on">🔎 Search free pictures</button><button data-k="upload">⬆ Upload</button><button data-k="own">📁 This film's files (${own.length})</button></div>
+    <div class="tabs sm" id="rp-tabs"><button data-k="search" class="on">🔎 Search free pictures</button><button data-k="pool">📚 Pool</button><button data-k="upload">⬆ Upload</button><button data-k="own">📁 This film's files (${own.length})</button></div>
     <div id="rp-search"><div style="display:flex;gap:6px"><input id="rp-q" value="${esc(l.search || "")}" placeholder="What should the picture show? (English works best)"><button class="primary" id="rp-go">Search</button></div>
       <div class="hint">Wikimedia Commons and Openverse, free licences only (credits are added automatically).</div><div class="rp-grid" id="rp-res"></div></div>
+    <div id="rp-pool" style="display:none"><div class="hint">Pictures downloaded from the whole script, this line's subjects first.</div><div id="rp-poolres"><div class="spin"></div></div></div>
     <div id="rp-upload" style="display:none"><input type="file" id="rp-file" accept="image/*,video/mp4,video/webm,video/quicktime"><div class="hint">Use pictures you have the rights to. Saved to images/.</div><button class="primary" id="rp-up" style="margin-top:8px">Upload & use</button></div>
     <div id="rp-own" style="display:none"><div class="rp-grid">${own.map((f) => `<button class="rp-c" data-own="${esc(f)}" title="${esc(f)}">${isImg(f) ? `<img loading="lazy" src="/api/projects/${pid}/raw?path=${encodeURIComponent(f)}">` : `<span>▶ ${esc(f.split("/").pop())}</span>`}</button>`).join("") || `<div class="hint">No pictures in this film yet.</div>`}</div></div>
     <div class="actions"><button data-close>Close</button></div>`, (m, close) => {
@@ -829,7 +849,7 @@ function replaceModal(pid, l, ref) {
       await api(`/api/projects/${pid}/storyboard/place`, { method: "POST", body: { line: l.id, sceneIdx: l.sceneIdx, ref, ...body } });
       close(); toast(`Picture placed on ${l.id}`); refreshFiles(); tabPictures($("#tab"), true);
     });
-    $$("#rp-tabs button", m).forEach((b) => (b.onclick = () => { $$("#rp-tabs button", m).forEach((x) => x.classList.toggle("on", x === b)); ["search", "upload", "own"].forEach((k) => ($(`#rp-${k}`, m).style.display = k === b.dataset.k ? "" : "none")); }));
+    $$("#rp-tabs button", m).forEach((b) => (b.onclick = () => { $$("#rp-tabs button", m).forEach((x) => x.classList.toggle("on", x === b)); ["search", "pool", "upload", "own"].forEach((k) => ($(`#rp-${k}`, m).style.display = k === b.dataset.k ? "" : "none")); }));
     const go = (e) => act(e && e.target, async () => {
       const q = $("#rp-q", m).value.trim(); if (!q) { $("#rp-q", m).focus(); return; }
       const res = $("#rp-res", m); res.innerHTML = `<div class="spin"></div>`;
@@ -848,6 +868,13 @@ function replaceModal(pid, l, ref) {
       await done({ src: up.saved[0] });
     });
     $$("[data-own]", m).forEach((b) => (b.onclick = () => done({ src: b.dataset.own }, b)));
+    api(`/api/projects/${pid}/picture-pool?line=${encodeURIComponent(l.id)}`).then((pool) => {
+      const card = (f) => `<button class="rp-c" data-pool="${esc(f.file)}" title="${esc(`${f.subject}\n${f.title}\n${f.license}`)}"><img loading="lazy" src="/api/projects/${pid}/raw?path=${encodeURIComponent(f.file)}"><small>${esc(f.subject)}</small></button>`;
+      $("#rp-poolres", m).innerHTML = !pool.mine.length && !pool.other.length ? `<div class="hint">No pool yet. Close this and use “📚 Build pool from whole script”.</div>`
+        : `${pool.mine.length ? `<h4 style="margin:8px 0 0">This line's subjects</h4><div class="rp-grid">${pool.mine.map(card).join("")}</div>` : `<div class="hint">No pool pictures for this line's subjects.</div>`}
+           ${pool.other.length ? `<h4 style="margin:12px 0 0">Rest of the film</h4><div class="rp-grid">${pool.other.map(card).join("")}</div>` : ""}`;
+      $$("[data-pool]", m).forEach((b) => (b.onclick = () => done({ src: b.dataset.pool }, b)));
+    }).catch(() => { $("#rp-poolres", m).innerHTML = `<div class="hint">Could not load the pool.</div>`; });
   });
 }
 

@@ -12,6 +12,7 @@ const llm = require('./llm');
 const research = require('./research');
 const media = require('./media');
 const visuals = require('./visuals');
+const pictureplan = require('./pictureplan');
 
 const IMG = /\.(jpe?g|png|webp|gif|svg)$/i, VID = /\.(mp4|webm|mov|m4v)$/i;
 const readFilm = (root) => JSON.parse(fs.readFileSync(path.join(root, 'film.json'), 'utf8'));
@@ -51,8 +52,15 @@ async function build(p, root) {
       pics: l.pics.map((x) => ({ ...x, exists: !x.src || fs.existsSync(path.join(root, x.src)), lines: x.src ? usedBy.get(x.src) : 1, video: VID.test(x.src || '') })),
       score: r.manual ? 2 : r.score, why: r.why || '', search: r.search || '', manual: !!r.manual };
   });
+  const plan = pictureplan.readPlan(root);
+  if (plan) {
+    const names = Object.fromEntries((plan.subjects || []).map((s) => [s.key, s.name]));
+    for (const l of out) l.subjects = ((plan.lines || {})[l.id] || []).map((k) => names[k]).filter(Boolean);
+  }
   const sig = signature(root);
-  return { lines: out, ready: true, sig, approved: !!p.pictures_approved_sig && p.pictures_approved_sig === sig,
+  return { lines: out, strategy: pictureplan.strategyOf(p), strategies: pictureplan.STRATEGIES,
+    plan: plan ? { at: plan.at, pictures: plan.pictures, subjects: (plan.subjects || []).length, gaps: (plan.gaps || []).length } : null,
+    job: pictureplan.jobOf(p.id), ready: true, sig, approved: !!p.pictures_approved_sig && p.pictures_approved_sig === sig,
     approved_at: p.pictures_approved_at || null, confirm: confirmOn(), reviewed_at: rv.at || null,
     waiting: !!(p.pending && p.pending.kind === 'pictures') };
 }
@@ -126,40 +134,50 @@ async function autoPick(p, root, lineId) {
   const l = sb.lines.find((x) => x.id === lineId);
   if (!l) throw new Error(`Line ${lineId} not found.`);
   const used = new Set(sb.lines.flatMap((x) => x.pics.map((y) => y.src)).filter(Boolean));
-  let queries = l.search ? [l.search] : [];
+  const strat = pictureplan.strategyOf(p);
   const film = (() => { try { return readFilm(root); } catch (_) { return {}; } })();
-  if (!queries.length) {
-    const j = await llm.completeJson(`A documentary titled "${p.title}" needs a picture for this narration line:
+  // 1) the whole-script pool: pictures of this line's subjects (already downloaded)
+  const pool = pictureplan.poolFor(root, l.id);
+  const fromPool = (list) => list.filter((f) => !used.has(f.file)).map((f) => ({ source: 'pool', id: f.file, title: f.title, desc: `${f.subject} (from the whole-script pool)` }));
+  let cands = strat === 'line' ? [] : fromPool(pool.mine);
+  // 2) a search for this line (line-by-line and both; for whole-script only when its pool has nothing)
+  let queries = [];
+  if (strat !== 'script' || !cands.length) {
+    queries = l.search ? [l.search] : [];
+    if (!queries.length) {
+      const j = await llm.completeJson(`A documentary titled "${p.title}" needs a picture for this narration line:
 "${l.text}"
 Give 2 short image search queries in English for Wikimedia Commons (names, places, objects, years; a map or diagram for ideas).
-Reply as JSON: {"queries": ["...", "..."]}`, 'You are a picture researcher. Reply with JSON only.', null, null, p.id);
-    queries = ((j && j.queries) || []).filter(Boolean).slice(0, 2);
+Reply as JSON: {"queries": ["...", "..."]}`, 'You are a picture researcher. Reply with JSON only.', null, null, p.id).catch(() => null);
+      queries = ((j && j.queries) || []).filter(Boolean).slice(0, 2);
+    }
+    if (!queries.length) queries = [String(l.text).split(/\s+/).slice(0, 6).join(' ')];
+    const aspect = film.aspect === '9:16' ? 'tall' : '';
+    for (const q of queries) {
+      const found = (await search(q, { aspect })).filter((c) => { const have = c.source === 'commons' && research.alreadyDownloaded(root, c.id); return !(have && used.has(have)); });
+      if (found.length) { cands.push(...found.slice(0, 8)); break; }
+    }
   }
-  if (!queries.length) queries = [String(l.text).split(/\s+/).slice(0, 6).join(' ')];
-  const aspect = film.aspect === '9:16' ? 'tall' : '';
-  let cands = [];
-  for (const q of queries) {
-    cands = (await search(q, { aspect })).filter((c) => { const have = c.source === 'commons' && research.alreadyDownloaded(root, c.id); return !(have && used.has(have)); });
-    if (cands.length) break;
-  }
-  if (!cands.length) throw new Error(`No free pictures found for "${queries.join('" / "')}". Try Replace with your own search words or upload one.`);
-  cands = cands.slice(0, 10);
+  // 3) nothing at all: any unused picture from the rest of the pool (same film, so at least on topic)
+  if (!cands.length) cands = fromPool(pool.other);
+  if (!cands.length) throw new Error(`No free pictures found${queries.length ? ` for "${queries.join('" / "')}"` : ''}. Try Replace with your own search words, the Pool, or upload one.`);
+  cands = cands.slice(0, 12);
   let pick = 0;
   if (cands.length > 1) {
     const j = await llm.completeJson(`Pick the picture that best SHOWS this documentary narration line (the specific person, place, object, event or idea).
 Line: "${l.text}"
 Film: "${p.title}"
 Candidates:
-${cands.map((c, i) => `${i}. ${c.title}${c.desc ? ` — ${String(c.desc).slice(0, 160)}` : ''} [${c.w}x${c.h}]`).join('\n')}
+${cands.map((c, i) => `${i}. ${c.title}${c.desc ? ` — ${String(c.desc).slice(0, 160)}` : ''}${c.w ? ` [${c.w}x${c.h}]` : ''}`).join('\n')}
 Prefer landscape, large, real photos/maps over logos or text. Reply as JSON: {"pick": 0, "why": "short"}`, 'You are a documentary picture editor. Reply with JSON only.', null, null, p.id).catch(() => null);
     if (j && Number.isInteger(+j.pick) && cands[+j.pick]) pick = +j.pick;
   }
   const c = cands[pick];
-  const file = await fetchPick(root, c.source, c.id);
+  const file = c.source === 'pool' ? c.id : await fetchPick(root, c.source, c.id);
   // replace the picture that belongs to this line (entered on it), else add one for the line
   const own = l.pics.find((x) => x.own && x.ref !== 'bg' && x.type !== 'map');
   const res = place(p, root, { line: l.id, sceneIdx: l.sceneIdx, ref: own ? own.ref : null, src: file });
-  return { ...res, file, title: c.title, license: c.license, query: queries[0] };
+  return { ...res, file, title: c.title, license: c.license, query: queries[0] || '', from: c.source === 'pool' ? 'pool' : 'search' };
 }
 
 module.exports = { build, place, search, fetchPick, autoPick, signature, approved, confirmOn };

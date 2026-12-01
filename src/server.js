@@ -196,7 +196,8 @@ r.patch('/api/projects/:id', async (req, res, { id }) => {
   projectOr404(id);
   const b = await jsonBody(req);
   const allowed = {};
-  for (const k of ['title', 'topic', 'brief', 'duration_s', 'look', 'aspect', 'language', 'provider', 'model', 'final_video', 'final_srt']) if (k in b) allowed[k] = b[k];
+  for (const k of ['title', 'topic', 'brief', 'duration_s', 'look', 'aspect', 'language', 'provider', 'model', 'final_video', 'final_srt', 'picture_strategy']) if (k in b) allowed[k] = b[k];
+  if ('picture_strategy' in allowed && !require('./pictureplan').STRATEGIES[allowed.picture_strategy]) delete allowed.picture_strategy;
   json(res, projectJson(store.updateProject(id, allowed)));
 });
 r.delete('/api/projects/:id', (req, res, { id }) => {
@@ -324,7 +325,15 @@ r.post('/api/projects/:id/storyboard/approve', async (req, res, { id }) => {
   else store.addEvent(p.id, 'system', 'You confirmed the pictures.');
   json(res, { result });
 });
-r.put('/api/storyboard/settings', async (req, res) => { const b = await jsonBody(req); store.setSetting('pictures_confirm', b.confirm !== false); json(res, { confirm: storyboard.confirmOn() }); });
+r.put('/api/storyboard/settings', async (req, res) => {
+  const b = await jsonBody(req);
+  if ('confirm' in b) store.setSetting('pictures_confirm', b.confirm !== false);
+  if (b.strategy && require('./pictureplan').STRATEGIES[b.strategy]) store.setSetting('picture_strategy', b.strategy);
+  json(res, { confirm: storyboard.confirmOn(), strategy: store.getSetting('picture_strategy', 'both') });
+});
+// whole-script picture pool: build in the background, list it for the Replace dialog
+r.post('/api/projects/:id/picture-plan', async (req, res, { id }) => { const p = projectOr404(id); json(res, require('./pictureplan').startJob(p, root(p))); });
+r.get('/api/projects/:id/picture-pool', async (req, res, { id }) => { const p = projectOr404(id); json(res, require('./pictureplan').poolFor(root(p), String(req.query.line || ''))); });
 
 // ---------------------------------------------------------------- trending topics
 r.get('/api/trends', async (req, res) => {
