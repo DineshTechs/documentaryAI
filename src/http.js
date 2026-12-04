@@ -121,18 +121,31 @@ function sendFile(req, res, file, { download = false, cache = false } = {}) {
     'last-modified': st.mtime.toUTCString() };
   if (download) headers['content-disposition'] = `attachment; filename="${path.basename(file).replace(/"/g, '')}"`;
   const range = req.headers.range && req.headers.range.match(/bytes=(\d*)-(\d*)/);
+  // stream a file and let go of it as soon as the browser stops listening (a video left open in a tab must not keep
+  // a connection and a file handle busy: on shared hosting that blocks every other request)
+  const pipe = (opts) => {
+    const st2 = fs.createReadStream(file, opts);
+    const stop = () => st2.destroy();
+    res.on('close', stop);
+    st2.on('error', () => { try { res.destroy(); } catch (_) { /* */ } });
+    st2.pipe(res);
+  };
   if (range && st.size > 0) {
     let start = range[1] ? parseInt(range[1], 10) : st.size - parseInt(range[2], 10);
     let end = range[1] && range[2] ? parseInt(range[2], 10) : st.size - 1;
     if (isNaN(start) || start < 0) start = 0;
     if (end >= st.size) end = st.size - 1;
     if (start > end) { res.writeHead(416, { 'content-range': `bytes */${st.size}` }); return res.end(); }
+    // video/audio players ask for "bytes=0-" (the whole file): answer in 4 MB pieces, they ask for the next one when
+    // they need it. Short requests keep the server free and the preview starts at once even for a 1 GB film.
+    if (!download && /^(video|audio)\//.test(headers['content-type'])) end = Math.min(end, start + 4 * 1024 * 1024 - 1);
     res.writeHead(206, { ...headers, 'content-range': `bytes ${start}-${end}/${st.size}`, 'content-length': end - start + 1 });
-    return fs.createReadStream(file, { start, end }).pipe(res);
+    if (req.method === 'HEAD') return res.end();
+    return pipe({ start, end });
   }
   res.writeHead(200, { ...headers, 'content-length': st.size });
   if (req.method === 'HEAD') return res.end();
-  fs.createReadStream(file).pipe(res);
+  pipe({});
 }
 
 module.exports = { Router, HttpError, jsonBody, multipart, readCookie, cookieHeader, json, send, sendFile, mimeOf };

@@ -549,7 +549,7 @@ async function openFile(path, noTabSwitch) {
   if (!v) return;
   const head = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><code>${esc(path)}</code><a class="btn sm" href="${rawUrl(PV.pid, path, true)}">⬇ Download</a></div>`;
   if (isImg(path)) v.innerHTML = head + `<img src="${rawUrl(PV.pid, path)}">`;
-  else if (isVid(path)) v.innerHTML = head + `<video controls src="${rawUrl(PV.pid, path)}"></video>`;
+  else if (isVid(path)) v.innerHTML = head + `<video controls preload="metadata" playsinline src="${rawUrl(PV.pid, path)}"></video>`;
   else if (isAud(path)) v.innerHTML = head + `<audio controls src="${rawUrl(PV.pid, path)}"></audio>`;
   else if (isText(path)) {
     const blob = await api(rawUrl(PV.pid, path)).catch(() => null);
@@ -575,7 +575,7 @@ function tabPreview(el) {
   if (!PV.files.length) { refreshFiles(); }
   const main = p.final_video || (vids[0] && vids[0].path);
   const renderBar = `<div style="display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap"><button class="sm" id="r-draft" ${p.running ? "disabled" : ""}>Render 30 s draft</button><button class="sm" id="r-final" ${p.running ? "disabled" : ""}>Render final film</button><span class="hint">Renders film.json as it is now, without the agent.</span></div>`;
-  el.innerHTML = renderBar + (main ? `<div class="viewer" style="margin:0"><video controls id="pv" src="${rawUrl(p.id, main)}"></video>
+  el.innerHTML = renderBar + (main ? `<div class="viewer" style="margin:0"><video controls preload="metadata" playsinline id="pv" src="${rawUrl(p.id, main)}"></video>
       <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px"><code>${esc(main)}</code>
       <span><a class="btn sm" href="${rawUrl(p.id, main, true)}">⬇ MP4</a> ${p.final_srt ? `<a class="btn sm" href="${rawUrl(p.id, p.final_srt, true)}">⬇ SRT</a>` : ""}</span></div></div>`
     : `<div class="empty" style="padding:30px">No video rendered yet. Drafts and the final film show up here.</div>`);
