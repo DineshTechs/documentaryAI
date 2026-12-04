@@ -17,7 +17,7 @@ const { LOOKS } = require('./renderer/looks');
 const { Router, HttpError, jsonBody, multipart, readCookie, cookieHeader, json, sendFile } = require('./http');
 const httpLib = require('./http');
 let pieceLoaded = false;
-const loadPiece = () => { if (pieceLoaded) return; pieceLoaded = true; const kb = +store.getSetting('stream_piece_kb', 0); if (kb >= 128) httpLib.PIECE.bytes = kb * 1024; };
+const loadPiece = () => { if (pieceLoaded) return; pieceLoaded = true; const kb = +store.getSetting('stream_piece_kb', 0); if (kb >= 512) httpLib.PIECE.bytes = kb * 1024; };
 
 const STATIC = path.join(config.ROOT, 'static');
 const r = new Router();
@@ -57,7 +57,7 @@ r.get('/api/health/bytes', (req, res) => {
 });
 // the browser found the largest piece the hosting allows: use it for videos too
 r.post('/api/stream-piece', async (req, res) => {
-  const kb = Math.max(128, Math.min(16384, parseInt((await jsonBody(req)).kb, 10) || 4096));
+  const kb = Math.max(512, Math.min(16384, parseInt((await jsonBody(req)).kb, 10) || 2048));
   httpLib.PIECE.bytes = kb * 1024; store.setSetting('stream_piece_kb', kb);
   json(res, { piece_kb: kb });
 });
@@ -298,6 +298,42 @@ r.get('/api/projects/:id/raw', (req, res, { id }) => {
   try { f = agent.safePath(p, req.query.path || ''); } catch (_) { throw new HttpError(403, 'Forbidden'); }
   loadPiece();
   sendFile(req, res, f, { download: req.query.dl === '1' });
+});
+// why won't a video play? size, can the file be read start to end, where the index (moov) is, codecs
+r.get('/api/projects/:id/video-check', async (req, res, { id }) => {
+  const p = projectOr404(id);
+  let f;
+  try { f = agent.safePath(p, req.query.path || p.final_video || ''); } catch (_) { throw new HttpError(403, 'Forbidden'); }
+  const out = { path: req.query.path || p.final_video, piece_kb: Math.round(httpLib.PIECE.bytes / 1024) };
+  try { const st = fs.statSync(f); out.size_mb = +(st.size / 1048576).toFixed(1); out.modified = st.mtime; } catch (e) { out.error = `file missing: ${e.code}`; return json(res, out); }
+  const fd = fs.openSync(f, 'r');
+  try {
+    const size = fs.fstatSync(fd).size;
+    const readAt = (pos, n) => { const b = Buffer.alloc(Math.min(n, Math.max(0, size - pos))); fs.readSync(fd, b, 0, b.length, pos); return b; };
+    try { readAt(0, 1 << 20); readAt(Math.max(0, size - (1 << 20)), 1 << 20); out.readable = true; } catch (e) { out.readable = false; out.read_error = e.message; }
+    // top-level MP4 boxes: moov before mdat = plays while loading ("faststart")
+    const boxes = []; let pos = 0;
+    while (pos < size && boxes.length < 12) {
+      const h = readAt(pos, 16); if (h.length < 8) break;
+      let len = h.readUInt32BE(0); const type = h.toString('latin1', 4, 8);
+      if (len === 1 && h.length >= 16) len = Number(h.readBigUInt64BE(8)); else if (len === 0) len = size - pos;
+      boxes.push(`${type}${len > 1048576 ? `(${(len / 1048576).toFixed(0)}MB)` : ''}`);
+      if (len < 8) break; pos += len;
+    }
+    out.boxes = boxes.join(' ');
+    out.faststart = boxes.findIndex((b) => b.startsWith('moov')) >= 0 && boxes.findIndex((b) => b.startsWith('moov')) < boxes.findIndex((b) => b.startsWith('mdat'));
+    out.complete = pos === size;
+  } finally { fs.closeSync(fd); }
+  try {
+    const ff = require('./renderer/ffmpeg');
+    const info = await new Promise((resolve) => {
+      const pr = ff.spawnSafe(ff.ffmpegPath(), ['-hide_banner', '-i', f], { stdio: ['ignore', 'ignore', 'pipe'] });
+      let e = ''; pr.stderr.on('data', (d) => { e += d; }); pr.on('close', () => resolve(e)); pr.on('error', () => resolve(''));
+    });
+    out.streams = (info.match(/Stream #.*$/gm) || []).map((x) => x.replace(/^Stream #\S+\s*/, '').slice(0, 160));
+    const d = info.match(/Duration: ([\d:.]+)/); if (d) out.duration = d[1];
+  } catch (_) { /* optional */ }
+  json(res, out);
 });
 r.put('/api/projects/:id/file', async (req, res, { id }) => {
   const p = projectOr404(id);

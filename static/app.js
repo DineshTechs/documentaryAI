@@ -48,7 +48,7 @@ async function downloadInPieces(a) {
   u.searchParams.delete("dl");
   const name = (u.searchParams.get("path") || "file").split("/").pop();
   const label = a.textContent;
-  let PIECE = await streamPiece();
+  let PIECE = await streamPiece(), shrunk = false;
   let handle = null, writer = null;
   if (window.showSaveFilePicker) {
     try { handle = await window.showSaveFilePicker({ suggestedName: name }); writer = await handle.createWritable(); }
@@ -65,7 +65,7 @@ async function downloadInPieces(a) {
           r = await fetch(u, { headers: { range: `bytes=${start}-${start + PIECE - 1}` }, cache: "no-store" });
           if (r.ok) break;
           // the hosting refused a piece this big: halve it, tell the server (videos use it too) and go on
-          if (r.status === 413 && PIECE > 128 * 1024) { PIECE = Math.floor(PIECE / 2); setStreamPiece(PIECE); continue; }
+          if (r.status === 413 && PIECE > 512 * 1024) { PIECE = Math.floor(PIECE / 2); shrunk = true; continue; }
           throw new Error(`HTTP ${r.status}`);
         }
         catch (e) { if (++tries >= 4) throw e; await new Promise((ok) => setTimeout(ok, 1500 * tries)); }
@@ -74,11 +74,12 @@ async function downloadInPieces(a) {
       try { buf = await r.arrayBuffer(); } catch (_) { buf = null; }
       const want = +r.headers.get("content-length") || 0;
       if (!buf || (want && buf.byteLength < want)) { // the hosting cut the piece off: smaller pieces
-        if (PIECE > 128 * 1024) { PIECE = Math.floor(PIECE / 2); setStreamPiece(PIECE); continue; }
-        throw new Error("the connection was cut off");
+        if (PIECE > 512 * 1024) { PIECE = Math.floor(PIECE / 2); shrunk = true; continue; }
+        throw new Error("the connection was cut off (even in small pieces): open the Preview tab and use Check video");
       }
       if (r.status === 200) total = buf.byteLength; // small file sent whole
       else { const m = (r.headers.get("content-range") || "").match(/\/(\d+)/); total = m ? +m[1] : start + buf.byteLength; }
+      if (shrunk) { setStreamPiece(PIECE); shrunk = false; } // a smaller piece worked: use it for videos too
       if (writer) await writer.write(buf); else parts.push(buf);
       start += buf.byteLength;
       if (!buf.byteLength) break;
@@ -101,22 +102,34 @@ async function streamPiece() {
 function setStreamPiece(bytes) { api("/api/stream-piece", { method: "POST", body: { kb: Math.floor(bytes / 1024) } }).catch(() => {}); }
 // a video that won't load: find the piece size the hosting allows (largest that is not refused), tell the server, retry
 async function fixVideo(v, pid, path) {
-  if (v.dataset.fixing) return;
+  if (v.dataset.fixing) return showVideoCheck(v, pid, path);
   v.dataset.fixing = "1";
-  let piece = await streamPiece();
+  let piece = await streamPiece(), ok = false;
   const u = `/api/projects/${pid}/raw?path=${encodeURIComponent(path)}`;
-  for (let i = 0; i < 6; i++) {
-    let st = 0;
-    let got = 0;
-    try { const r = await fetch(u, { headers: { range: `bytes=0-${piece - 1}` }, cache: "no-store" }); st = r.status; const want = +r.headers.get("content-length") || 0; got = (await r.arrayBuffer()).byteLength; if ((st === 206 || st === 200) && want && got < want) st = 413; } catch (_) { st = got ? 413 : 0; }
-    if (st === 206 || st === 200) break;
-    if (st !== 413 || piece <= 128 * 1024) { toast(`The video can't be loaded (HTTP ${st || "network error"}).`, true); return; }
+  for (let i = 0; i < 4; i++) {
+    let st = 0, got = 0, want = 0;
+    try { const r = await fetch(u, { headers: { range: `bytes=0-${piece - 1}` }, cache: "no-store" }); st = r.status; want = +r.headers.get("content-length") || 0; got = (await r.arrayBuffer()).byteLength; } catch (_) { /* cut */ }
+    if ((st === 206 || st === 200) && (!want || got >= want)) { ok = true; break; }
+    if (piece <= 512 * 1024) break;
     piece = Math.floor(piece / 2);
   }
-  setStreamPiece(piece);
-  await new Promise((ok) => setTimeout(ok, 600));
-  v.src = rawUrl(pid, path);
-  toast(`Video now loads in ${Math.round(piece / 1024)} KB pieces`);
+  if (!ok) return showVideoCheck(v, pid, path);
+  if (piece !== await streamPiece()) { setStreamPiece(piece); await new Promise((r) => setTimeout(r, 600)); v.src = rawUrl(pid, path); return; }
+  showVideoCheck(v, pid, path); // pieces arrive fine: the video itself is the problem
+}
+// what is wrong with this video: shown under the player (screenshot it for help)
+async function showVideoCheck(v, pid, path) {
+  let box = v.parentElement.querySelector(".vcheck");
+  if (!box) { box = document.createElement("div"); box.className = "vcheck"; v.insertAdjacentElement("afterend", box); }
+  const me = v.error ? `player error ${v.error.code}${v.error.message ? `: ${v.error.message}` : ""}` : "";
+  box.innerHTML = `<div class="hint"><span class="spin"></span> Checking the video…</div>`;
+  try {
+    const c = await api(`/api/projects/${pid}/video-check?path=${encodeURIComponent(path)}`);
+    const bad = c.error || c.readable === false || !c.complete || !c.faststart;
+    box.innerHTML = `<div class="hint ${bad ? "warn" : ""}"><b>Video check</b> ${me ? `· ${esc(me)}` : ""}<br>
+      ${esc(c.path || "")} · ${c.size_mb ?? "?"} MB · ${esc(c.duration || "?")} · pieces ${c.piece_kb} KB<br>
+      ${c.error ? esc(c.error) : `readable: ${c.readable ? "yes" : `NO (${esc(c.read_error || "")})`} · complete file: ${c.complete ? "yes" : "NO (render stopped part-way?)"} · index at start: ${c.faststart ? "yes" : "NO"}<br>boxes: ${esc(c.boxes || "")}<br>${(c.streams || []).map(esc).join("<br>")}`}</div>`;
+  } catch (e) { box.innerHTML = `<div class="hint warn">Video check failed: ${esc(e.message)} ${me ? `· ${esc(me)}` : ""}</div>`; }
 }
 document.addEventListener("click", (e) => {
   const a = e.target.closest && e.target.closest('a[href*="/raw?"][href*="dl=1"]');
@@ -659,11 +672,12 @@ function tabPreview(el) {
   const renderBar = `<div style="display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap"><button class="sm" id="r-draft" ${p.running ? "disabled" : ""}>Render 30 s draft</button><button class="sm" id="r-final" ${p.running ? "disabled" : ""}>Render final film</button><span class="hint">Renders film.json as it is now, without the agent.</span></div>`;
   el.innerHTML = renderBar + (main ? `<div class="viewer" style="margin:0"><video controls preload="metadata" playsinline id="pv" src="${rawUrl(p.id, main)}"></video>
       <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px"><code>${esc(main)}</code>
-      <span><a class="btn sm" href="${rawUrl(p.id, main, true)}">⬇ MP4</a> ${p.final_srt ? `<a class="btn sm" href="${rawUrl(p.id, p.final_srt, true)}">⬇ SRT</a>` : ""}</span></div></div>`
+      <span><button class="sm ghost" id="pv-check">🔍 Check video</button> <a class="btn sm" href="${rawUrl(p.id, main, true)}">⬇ MP4</a> ${p.final_srt ? `<a class="btn sm" href="${rawUrl(p.id, p.final_srt, true)}">⬇ SRT</a>` : ""}</span></div></div>`
     : `<div class="empty" style="padding:30px">No video rendered yet. Drafts and the final film show up here.</div>`);
   if (vids.length > 1) el.innerHTML += `<h3 style="margin-top:18px">All renders</h3><div class="chips">${vids.map((v) => `<span class="chip" data-v="${esc(v.path)}">${esc(v.path)} · ${ago(v.mtime)}</span>`).join("")}</div>`;
   if (stills.length) el.innerHTML += `<h3 style="margin-top:18px">Review stills</h3><div class="thumbs">${stills.map((s) => fileThumb(p.id, s.path)).join("")}</div>`;
   $$("[data-v]", el).forEach((c) => (c.onclick = () => { $("#pv").dataset.path = c.dataset.v; delete $("#pv").dataset.fixing; $("#pv").src = rawUrl(p.id, c.dataset.v); }));
+  if ($("#pv-check")) $("#pv-check").onclick = () => showVideoCheck($("#pv"), p.id, $("#pv").dataset.path);
   if ($("#pv")) { $("#pv").dataset.path = main; $("#pv").addEventListener("error", () => fixVideo($("#pv"), p.id, $("#pv").dataset.path)); }
   const manual = (q) => (e) => act(e.target, async () => { await api(`/api/projects/${p.id}/render`, { method: "POST", body: { quality: q } }); toast("Rendering… progress shows in the Agent panel"); });
   if ($("#r-draft", el)) $("#r-draft", el).onclick = manual("draft");
