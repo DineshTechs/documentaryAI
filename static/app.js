@@ -42,6 +42,51 @@ const isVid = (p) => ["mp4", "mov", "webm"].includes(ext(p));
 const isAud = (p) => ["m4a", "mp3", "wav", "aac", "ogg"].includes(ext(p));
 const isText = (p) => ["md", "txt", "py", "json", "srt", "csv", "yaml", "yml", "toml", "log", "html", "css", "js"].includes(ext(p));
 const rawUrl = (pid, path, dl) => `/api/projects/${pid}/raw?path=${encodeURIComponent(path)}${dl ? "&dl=1" : ""}&t=${Date.now()}`;
+// Downloads go in 4 MB pieces: the hosting refuses one big response ("413 Request Entity Too Large" for films over ~100 MB)
+async function downloadInPieces(a) {
+  const u = new URL(a.href, location.href);
+  u.searchParams.delete("dl");
+  const name = (u.searchParams.get("path") || "file").split("/").pop();
+  const label = a.textContent, PIECE = 4 * 1024 * 1024;
+  let handle = null, writer = null;
+  if (window.showSaveFilePicker) {
+    try { handle = await window.showSaveFilePicker({ suggestedName: name }); writer = await handle.createWritable(); }
+    catch (e) { if (e && e.name === "AbortError") return; handle = null; }
+  }
+  const parts = [];
+  a.classList.add("busy");
+  try {
+    let start = 0, total = null;
+    while (total === null || start < total) {
+      let r, tries = 0;
+      for (;;) {
+        try { r = await fetch(u, { headers: { range: `bytes=${start}-${start + PIECE - 1}` }, cache: "no-store" }); if (r.ok) break; throw new Error(`HTTP ${r.status}`); }
+        catch (e) { if (++tries >= 4) throw e; await new Promise((ok) => setTimeout(ok, 1500 * tries)); }
+      }
+      const buf = await r.arrayBuffer();
+      if (r.status === 200) total = buf.byteLength; // small file sent whole
+      else { const m = (r.headers.get("content-range") || "").match(/\/(\d+)/); total = m ? +m[1] : start + buf.byteLength; }
+      if (writer) await writer.write(buf); else parts.push(buf);
+      start += buf.byteLength;
+      if (!buf.byteLength) break;
+      a.textContent = `⬇ ${Math.min(100, Math.round((start / total) * 100))}% of ${(total / 1048576).toFixed(0)} MB`;
+    }
+    if (writer) await writer.close();
+    else {
+      const url = URL.createObjectURL(new Blob(parts, { type: name.endsWith(".mp4") ? "video/mp4" : "application/octet-stream" }));
+      const x = document.createElement("a"); x.href = url; x.download = name; document.body.appendChild(x); x.click(); x.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    }
+    toast(`Downloaded ${name}`);
+  } catch (e) { if (writer) try { await writer.abort(); } catch (_) {} toast(`Download failed: ${e.message}`, true); }
+  finally { a.textContent = label; a.classList.remove("busy"); }
+}
+document.addEventListener("click", (e) => {
+  const a = e.target.closest && e.target.closest('a[href*="/raw?"][href*="dl=1"]');
+  if (!a || e.ctrlKey || e.metaKey) return;
+  e.preventDefault();
+  if (!a.classList.contains("busy")) downloadInPieces(a);
+});
 const statusLabel = (s) => ({ awaiting_approval: "needs approval", new: "not started" }[s] || s);
 
 function md(src) {
