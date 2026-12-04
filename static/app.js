@@ -1347,7 +1347,7 @@ async function viewSettings(section = "overview") {
     const vs = AV.data.voices || [], ok = vs.filter((x) => x.access === "ok").length, lk = vs.filter((x) => x.access === "locked").length, un = vs.length - ok - lk;
     const ck = AV.data.check || {};
     const cur = $("#t-avoice").value.trim(), curV = vs.find((x) => x.id === cur || x.name === cur);
-    box.innerHTML = `<div class="hint">${AV.data.plan ? `Your AI Awaaz plan: <b>${esc(AV.data.plan)}</b> · ` : ""}<b>${ok}</b> voice${ok === 1 ? "" : "s"} in your plan${lk ? ` · ${lk} not included` : ""}${un ? ` · ${un} not known yet` : ""}
+    box.innerHTML = `<div class="hint">${AV.data.plan ? `Your AI Awaaz plan: <b>${esc(AV.data.plan)}</b> · ` : ""}${(AV.data.versions || []).length ? `includes <b>${AV.data.versions.map((x) => `AI Awaaz ${esc(x)}`).join(", ")}</b> · ` : ""}<b>${ok}</b> voice${ok === 1 ? "" : "s"} in your plan${lk ? ` · ${lk} not included` : ""}${un ? ` · ${un} not known yet` : ""}
         ${curV && curV.access === "locked" ? `<div class="warn">⚠ The chosen voice “${esc(curV.name)}” is not in your plan (${esc(curV.why)}). Choose another one.</div>` : ""}
         ${ck.running ? `<div><span class="spin"></span> Checking voices: ${ck.done}/${ck.total} (${ck.ok} work, ${ck.locked} not included)…</div>` : ck.total ? `<div>Last check: ${ck.ok} work, ${ck.locked} not included${ck.error ? ` · <span class="warn">${esc(ck.error)}</span>` : ""}</div>` : ""}</div>
       <div class="btnrow"><label class="check"><input type="checkbox" id="t-aall" ${AV.all ? "checked" : ""}> Show all voices (including ones not in my plan)</label>

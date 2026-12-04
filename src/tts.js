@@ -97,7 +97,8 @@ async function aiawaazSpeech(text, voice) {
   const gen = tools.find((t) => t.name === 'generate_speech');
   if (!gen) throw new Error(`AI Awaaz has no generate_speech tool (found: ${tools.map((t) => t.name).join(', ')}).`);
   const text0 = text;
-  if (s.aiawaaz_enhance) {
+  const vers = planVersions();
+  if (s.aiawaaz_enhance && (!vers.length || vers.includes('V3'))) {
     const enh = tools.find((t) => t.name === 'enhance_for_v3');
     if (enh) {
       const a = argNames(enh);
@@ -108,19 +109,35 @@ async function aiawaazSpeech(text, voice) {
   const a = argNames(gen);
   const v = String(voice || s.aiawaaz_voice || '').trim();
   const base = { [a.text]: text, ...extraOptions() };
+  // the plan includes certain AI Awaaz versions (e.g. "Your subscription includes AI Awaaz V1"): ask for that version
+  const vp = versionParam(gen);
+  const setVersion = () => { const vv = planVersions(); if (vp && vv.length && !(vp.key in extraOptions())) { const x = versionValue(vp.prop, vv[vv.length - 1]); if (x != null) base[vp.key] = x; } };
+  setVersion();
   // the voice can be written several ways (reference, id, name): the first is the best guess, the rest are tried
   // only if AI Awaaz says the voice is not in the plan (a wrong reference gets that answer too)
   const tries = v && !(a.voice in base) ? await awaazVoiceArgs(gen, a.voice, v) : [undefined];
-  let res, planErr = null;
-  for (const val of tries) {
+  let res, planErr = null, verRetry = 0;
+  for (let i = 0; i < tries.length; i++) {
+    const val = tries[i];
     const args = val === undefined ? base : { ...base, [a.voice]: val };
     try { res = await awaazPaced(() => c.call('generate_speech', args)); planErr = null; break; }
     catch (e) {
       if (/audios? a minute|please wait/i.test(e.message)) throw e;
+      const vv = versionsFrom(e.message);
+      if (vv.length) {
+        learnVersions(vv);
+        const before = vp ? JSON.stringify(base[vp.key]) : null;
+        setVersion();
+        if (vp && JSON.stringify(base[vp.key]) !== before && verRetry++ < 2) { i--; continue; } // same voice, right version
+        // no version setting to change: this voice belongs to a version the plan doesn't include
+        learnVoice(v, false, e.message);
+        throw new Error(`AI Awaaz: your subscription includes ${vv.map((x) => `AI Awaaz ${x}`).join(' and ')}, and the voice "${v}" is not a ${vv.join('/')} voice. `
+          + `Choose a ${vv.join('/')} voice in Settings → Narration voice (the list now shows only voices your plan includes). AI Awaaz said: ${e.message.slice(0, 200)}`);
+      }
       if (PLAN_ERR.test(e.message)) { planErr = planErr || e; continue; }
       if (!/voice/i.test(e.message)) throw e;
-      const prop = ((gen.inputSchema || {}).properties || {})[a.voice] || {};
-      throw new Error(`${e.message}\nVoice sent as "${a.voice}": ${JSON.stringify(val)}\nAI Awaaz expects: ${JSON.stringify(prop).slice(0, 600)}`);
+      const props = (gen.inputSchema || {}).properties || {};
+      throw new Error(`${e.message}\nVoice sent as "${a.voice}": ${JSON.stringify(val)}\nAI Awaaz expects: ${JSON.stringify(props[a.voice] || {}).slice(0, 400)}\nAll generate_speech settings: ${JSON.stringify(Object.fromEntries(Object.entries(props).map(([k, x]) => [k, { type: x.type, enum: x.enum, description: String(x.description || '').slice(0, 140) }]))).slice(0, 900)}`);
     }
   }
   if (planErr && s.aiawaaz_enhance && base[a.text] !== text0) {
@@ -191,6 +208,39 @@ async function awaazVoiceArgs(tool, key, v) {
 // the plan a voice needs, 3) what we learned: voices that worked, and voices AI Awaaz refused for the plan.
 const PLAN_ERR = /not (?:included|available|part of|covered)[^.\n]{0,40}(?:plan|subscription|tier)|(?:plan|subscription|tier)[^.\n]{0,30}(?:does ?n[o']t|doesn't|do not) (?:include|allow|support|cover)|upgrade (?:your|to (?:a |the )?\w+)|requires? (?:a |the )?\w*\s?(?:plan|subscription|tier)|premium voice|only (?:available|for) (?:on |in )?(?:paid|pro|premium|higher)|not allowed (?:on|for|in) your/i;
 const learned = () => store.getSetting('aiawaaz_voice_access', {}) || {};
+// AI Awaaz versions (V1, V2, V3) the plan includes, learned from its own messages / account
+const VERSION_ERR = /(?:subscription|plan|account)\s+(?:only\s+)?(?:includes?|has|covers|allows?)\s+((?:AI\s*Awaaz\s+)?V\d+(?:\s*(?:,|and|&|\+|\/|or)\s*(?:AI\s*Awaaz\s+)?V\d+)*)/i;
+function versionsFrom(msg) {
+  const m = VERSION_ERR.exec(String(msg || ''));
+  return m ? [...new Set((m[1].match(/V\d+/gi) || []).map((x) => x.toUpperCase()))].sort() : [];
+}
+const planVersions = () => { const v = store.getSetting('aiawaaz_versions', null); return Array.isArray(v) ? v : []; };
+function learnVersions(vv) {
+  if (!vv.length || JSON.stringify(vv) === JSON.stringify(planVersions())) return;
+  store.setSetting('aiawaaz_versions', vv);
+  voiceCache.clear(); // the list may be filtered by version
+}
+// generate_speech / list_voices setting that selects the version (model / version / engine …), if there is one
+function versionParam(tool) {
+  const props = ((tool && tool.inputSchema) || {}).properties || {};
+  const keys = Object.keys(props);
+  const k = keys.find((x) => /^(model|model_?id|version|engine|voice_?version|tts_?model|generation|awaaz_?version)$/i.test(x)) || keys.find((x) => /model|version|engine/i.test(x));
+  return k ? { key: k, prop: props[k] || {} } : null;
+}
+function versionValue(prop, ver) {
+  const n = String(ver).replace(/\D/g, '');
+  const re = new RegExp(`(^|[^0-9a-z])v?${n}([^0-9]|$)`, 'i');
+  if (Array.isArray(prop.enum) && prop.enum.length) { const e = prop.enum.find((x) => re.test(String(x))); return e === undefined ? null : e; }
+  if (prop.type === 'integer' || prop.type === 'number') return +n;
+  const m = String(prop.description || '').match(new RegExp(`["'\`]([\\w.-]*v${n}[\\w.-]*)["'\`]`, 'i'));
+  return m ? m[1] : `v${n}`;
+}
+const voiceVersion = (x) => {
+  const r = x.raw || {};
+  for (const k of Object.keys(r)) if (/^(model|version|engine|generation|tier|model_?id|voice_?version)$/i.test(k)) { const m = String(flat(r[k]) || '').match(/\bv(\d+)\b/i); if (m) return `V${m[1]}`; }
+  const m = `${x.name} ${x.info}`.match(/\b(?:AI\s*Awaaz\s+)?V(\d)\b/);
+  return m ? `V${m[1]}` : null;
+};
 function learnVoice(v, ok, msg = '') {
   if (!v) return;
   const all = learned();
@@ -232,6 +282,7 @@ async function awaazPlan() {
       const fromObj = (o) => { if (!o || typeof o !== 'object') return null; for (const [k, x] of Object.entries(o)) { if (/^(plan|plan_?name|subscription|tier|current_?plan)$/i.test(k)) { const f = typeof x === 'object' ? (x && (x.name || x.title || x.id)) : x; if (f) return String(f); } if (x && typeof x === 'object') { const d = fromObj(x); if (d) return d; } } return null; };
       let txt = resultText(res);
       try { v = fromObj(sc) || fromObj(JSON.parse(txt.trim().replace(/^```\w*\n?|```$/g, ''))); } catch (_) { /* text */ }
+      learnVersions(versionsFrom(txt));
       if (!v) { const m = txt.match(/\b(?:plan|subscription|tier)\b\**\s*[:=\-–]\s*\**\s*([A-Za-z][\w +.-]{1,30})/i); if (m) v = m[1].trim().replace(/[*_`]+$/g, ''); }
     }
   } catch (_) { /* no plan info */ }
@@ -246,7 +297,9 @@ async function markAccess(voices) {
     let { access, plan: need } = accessOf(x.raw, x.info);
     let why = access ? 'listed by AI Awaaz' : '';
     if (!access && need && mine !== null && planRank(need) !== null) { access = planRank(need) <= mine ? 'ok' : 'locked'; why = `needs ${need}`; }
-    if (/^(mine|custom|cloned?)[:]/i.test(x.id) && !access) { access = 'ok'; why = 'your own voice'; }
+    const vv = planVersions(), xv = voiceVersion(x);
+    if (vv.length && xv && !access) { access = vv.includes(xv) ? 'ok' : 'locked'; why = vv.includes(xv) ? `listed by AI Awaaz as ${xv}` : `needs AI Awaaz ${xv} (your plan: ${vv.join(', ')})`; }
+    if (/^(mine|own|custom|cloned?)[:]/i.test(x.id) && !access) { access = 'ok'; why = 'your own voice'; }
     const l = seen[x.id] || seen[x.name];
     if (l) { access = l.ok ? 'ok' : 'locked'; why = l.ok ? 'worked before' : 'refused for your plan'; }
     return { ...x, access: access || 'unknown', why, need: need || null };
@@ -308,7 +361,7 @@ const pick = (o, keys) => { for (const k of keys) if (o[k] != null && o[k] !== '
 const flat = (v) => (Array.isArray(v) ? v.join('/') : v && typeof v === 'object' ? Object.values(v).filter((x) => typeof x === 'string').join(' · ') : v);
 
 // AI Awaaz voice references look like "platform:5316" or "mine:42"
-const REF_RE = /^[a-z][a-z_-]*:[\w.-]+$/i;
+const REF_RE = /^(?:[a-z][a-z_-]*:[\w.-]+|AIA(?:-[A-Z0-9]{2,8}){2,})$/i; // "AIA-8FK3-PQ2M-X7TR", older "lib:12" / "own:3"
 // Turn one voice object (any reasonable field names) into {id, name, info, preview}.
 function normVoice(o) {
   if (typeof o === 'string') return { id: o, name: o, info: '' };
@@ -369,7 +422,7 @@ function voicesFromText(text) {
   for (let line of String(text).split(/\r?\n/)) {
     line = line.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '').replace(/\*\*/g, '').trim();
     if (!line || line.length > 300) continue;
-    const refm = line.match(/`?\b((?:platform|mine|shared|custom|library|cloned?)[:][\w.-]+)`?/i);
+    const refm = line.match(/`?\b((?:platform|mine|own|lib|shared|custom|library|cloned?)[:][\w.-]+|AIA(?:-[A-Z0-9]{2,8}){2,})`?/i);
     const idm = refm ? [refm[0], refm[1]] : line.match(/\b(?:voice[_ ]?id|id)\b\s*[:=]\s*`?([\w.\-]+)`?/i);
     const nm = line.match(/\bname\b\s*[:=]\s*([^,|;\n()]+)/i);
     if (!idm && !nm) continue;
@@ -398,7 +451,7 @@ const voiceCache = new Map();
 async function listVoices(provider, fresh = false) {
   const s = settings();
   const key = provider === 'aiawaaz' ? s.aiawaaz_key : provider === 'elevenlabs' ? s.elevenlabs_key : '';
-  const ck = `${provider}:${key || ''}`;
+  const ck = `${provider}:${key || ''}:${provider === 'aiawaaz' ? planVersions().join(',') : ''}`;
   const hit = voiceCache.get(ck);
   if (!fresh && hit && Date.now() - hit.t < 10 * 60 * 1000) return hit.v;
   let voices;
@@ -416,6 +469,8 @@ async function listVoices(provider, fresh = false) {
     const args = {};
     if (props.limit) args.limit = 100;
     if (props.page_size) args.page_size = 100;
+    const vpl = versionParam(tool), vv = planVersions();
+    if (vpl && vv.length) { const x = versionValue(vpl.prop, vv[vv.length - 1]); if (x != null) args[vpl.key] = x; }
     const res = await c.call('list_voices', args);
     voices = parseVoiceList(res);
     if (!voices.length) throw new Error(`Could not read the voice list. AI Awaaz said: ${resultText(res).slice(0, 300)}`);
@@ -471,4 +526,4 @@ function uploadNote(provider) {
 
 module.exports = {
   _awaazPaced: (...a) => awaazPaced(...a), TTS_PROVIDERS, UPLOAD_PROVIDERS, synthesize, settings, uploadNote, aiawaazInfo, listVoices, parseVoiceList, OPENAI_VOICES, argNames, audioUrl, AIAWAAZ_URL,
-  markAccess, awaazPlan, checkVoices, checkJob, accessOf, PLAN_ERR, learnVoice };
+  markAccess, awaazPlan, planVersions, versionsFrom, checkVoices, checkJob, accessOf, PLAN_ERR, learnVoice };

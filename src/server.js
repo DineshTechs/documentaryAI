@@ -156,7 +156,7 @@ r.get('/api/tts/voices/:provider', async (req, res, { provider }) => {
     let voices = await tts.listVoices(provider, /fresh=1/.test(req.url));
     let plan = null;
     if (provider === 'aiawaaz') { voices = await tts.markAccess(voices); plan = await tts.awaazPlan(); }
-    json(res, { voices: voices.map(({ raw, ...v }) => v), plan, check: provider === 'aiawaaz' ? tts.checkJob : null });
+    json(res, { voices: voices.map(({ raw, ...v }) => v), plan, versions: provider === 'aiawaaz' ? tts.planVersions() : [], check: provider === 'aiawaaz' ? tts.checkJob : null });
   } catch (e) { throw new HttpError(400, e.message); }
 });
 // test each AI Awaaz voice once (tiny text) to learn which ones the plan includes
