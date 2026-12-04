@@ -125,10 +125,21 @@ async function showVideoCheck(v, pid, path) {
   box.innerHTML = `<div class="hint"><span class="spin"></span> Checking the video…</div>`;
   try {
     const c = await api(`/api/projects/${pid}/video-check?path=${encodeURIComponent(path)}`);
-    const bad = c.error || c.readable === false || !c.complete || !c.faststart;
+    // what the browser really receives for the same bytes (through the hosting)
+    const sha = async (buf) => [...new Uint8Array(await crypto.subtle.digest("SHA-1", buf))].map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 12);
+    const recv = [];
+    for (const b of c.bytes || []) {
+      try {
+        const r = await fetch(`/api/projects/${pid}/raw?path=${encodeURIComponent(path)}&t=${Date.now()}`, { headers: { range: `bytes=${b.at}-${b.at + 65535}` }, cache: "no-store" });
+        const buf = await r.arrayBuffer();
+        const head = new TextDecoder("latin1").decode(new Uint8Array(buf.slice(0, 12)));
+        recv.push(`@${b.at}: HTTP ${r.status} ${r.headers.get("content-type") || "?"}${r.headers.get("content-encoding") ? ` enc=${r.headers.get("content-encoding")}` : ""} ${buf.byteLength} B ${(await sha(buf)) === b.sha ? "✓ same bytes" : `✗ DIFFERENT bytes (starts “${head.replace(/[^\x20-\x7e]/g, ".")}”)`}`);
+      } catch (e) { recv.push(`@${b.at}: ${e.message}`); }
+    }
+    const bad = c.error || c.readable === false || !c.complete || !c.faststart || recv.some((x) => !x.includes("✓"));
     box.innerHTML = `<div class="hint ${bad ? "warn" : ""}"><b>Video check</b> ${me ? `· ${esc(me)}` : ""}<br>
       ${esc(c.path || "")} · ${c.size_mb ?? "?"} MB · ${esc(c.duration || "?")} · pieces ${c.piece_kb} KB<br>
-      ${c.error ? esc(c.error) : `readable: ${c.readable ? "yes" : `NO (${esc(c.read_error || "")})`} · complete file: ${c.complete ? "yes" : "NO (render stopped part-way?)"} · index at start: ${c.faststart ? "yes" : "NO"}<br>boxes: ${esc(c.boxes || "")}<br>${(c.streams || []).map(esc).join("<br>")}`}</div>`;
+      ${c.error ? esc(c.error) : `readable: ${c.readable ? "yes" : `NO (${esc(c.read_error || "")})`} · complete file: ${c.complete ? "yes" : "NO (render stopped part-way?)"} · index at start: ${c.faststart ? "yes" : "NO"}<br>boxes: ${esc(c.boxes || "")}<br>${(c.streams || []).map(esc).join("<br>")}<br><b>Received by the browser</b><br>${recv.map(esc).join("<br>")}`}</div>`;
   } catch (e) { box.innerHTML = `<div class="hint warn">Video check failed: ${esc(e.message)} ${me ? `· ${esc(me)}` : ""}</div>`; }
 }
 document.addEventListener("click", (e) => {

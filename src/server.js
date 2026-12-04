@@ -311,6 +311,10 @@ r.get('/api/projects/:id/video-check', async (req, res, { id }) => {
     const size = fs.fstatSync(fd).size;
     const readAt = (pos, n) => { const b = Buffer.alloc(Math.min(n, Math.max(0, size - pos))); fs.readSync(fd, b, 0, b.length, pos); return b; };
     try { readAt(0, 1 << 20); readAt(Math.max(0, size - (1 << 20)), 1 << 20); out.readable = true; } catch (e) { out.readable = false; out.read_error = e.message; }
+    // fingerprints of a few byte ranges: the browser compares them with what it actually receives
+    const crypto = require('crypto');
+    out.bytes = out.size_mb ? [0, Math.floor(size / 2), Math.max(0, size - 65536)].map((at) => ({ at, sha: crypto.createHash('sha1').update(readAt(at, 65536)).digest('hex').slice(0, 12) })) : [];
+    out.size = size;
     // top-level MP4 boxes: moov before mdat = plays while loading ("faststart")
     const boxes = []; let pos = 0;
     while (pos < size && boxes.length < 12) {
