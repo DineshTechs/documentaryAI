@@ -32,7 +32,19 @@ function projectJson(p) {
 }
 
 // ---------------------------------------------------------------- auth
-r.get('/api/health', (req, res) => json(res, { ok: true, app: 'documentary-studio', logged_in: loggedIn(req) }));
+// which code is running (git commit + start time), so a deploy can be checked from outside
+const STARTED = new Date().toISOString();
+const COMMIT = (() => {
+  try {
+    const g = path.join(config.ROOT, '.git');
+    const head = fs.readFileSync(path.join(g, 'HEAD'), 'utf8').trim();
+    if (!head.startsWith('ref:')) return head.slice(0, 7);
+    const ref = head.slice(4).trim();
+    try { return fs.readFileSync(path.join(g, ref), 'utf8').trim().slice(0, 7); }
+    catch (_) { const m = fs.readFileSync(path.join(g, 'packed-refs'), 'utf8').split('\n').find((l) => l.endsWith(` ${ref}`)); return m ? m.slice(0, 7) : null; }
+  } catch (_) { return null; }
+})();
+r.get('/api/health', (req, res) => json(res, { ok: true, app: 'documentary-studio', logged_in: loggedIn(req), commit: COMMIT, started: STARTED, pieces: '4MB' }));
 // Too many wrong passwords from one address → locked for 15 minutes (the app can be on the internet)
 const FAILS = new Map();
 const clientIp = (req) => String(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
