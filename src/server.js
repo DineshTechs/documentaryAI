@@ -152,8 +152,20 @@ r.get('/api/tts/aiawaaz/:what', async (req, res, { what }) => {
 });
 r.get('/api/tts/voices/:provider', async (req, res, { provider }) => {
   if (!['openai', 'elevenlabs', 'aiawaaz'].includes(provider)) throw new HttpError(404, 'Not found');
-  try { json(res, { voices: (await tts.listVoices(provider, /fresh=1/.test(req.url))).map(({ raw, ...v }) => v) }); } catch (e) { throw new HttpError(400, e.message); }
+  try {
+    let voices = await tts.listVoices(provider, /fresh=1/.test(req.url));
+    let plan = null;
+    if (provider === 'aiawaaz') { voices = await tts.markAccess(voices); plan = await tts.awaazPlan(); }
+    json(res, { voices: voices.map(({ raw, ...v }) => v), plan, check: provider === 'aiawaaz' ? tts.checkJob : null });
+  } catch (e) { throw new HttpError(400, e.message); }
 });
+// test each AI Awaaz voice once (tiny text) to learn which ones the plan includes
+r.post('/api/tts/voices/aiawaaz/check', async (req, res) => {
+  const b = await jsonBody(req).catch(() => ({}));
+  try { json(res, await tts.checkVoices({ onlyUnknown: b.all !== true })); } catch (e) { throw new HttpError(400, e.message); }
+});
+r.get('/api/tts/voices/aiawaaz/check', async (req, res) => json(res, tts.checkJob));
+r.post('/api/tts/voices/aiawaaz/forget', async (req, res) => { store.setSetting('aiawaaz_voice_access', {}); json(res, { ok: true }); });
 r.get('/api/llm/models/:provider', async (req, res, { provider }) => {
   if (provider === 'default') provider = llm.defaultProviderModel()[0] || 'anthropic';
   if (!llm.PROVIDERS[provider]) throw new HttpError(404, 'Unknown provider');

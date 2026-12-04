@@ -1232,6 +1232,7 @@ async function viewSettings(section = "overview") {
           <div class="row">${field("t-arelay", "Relay address", tts.aiawaaz_relay_url, { ph: "https://aiawaaz-relay.yourname.workers.dev" })}${field("t-arkey", "Relay key", tts.aiawaaz_relay_key, { type: "password", ph: "press Generate" })}</div>
           <div class="btnrow"><button class="sm" id="t-argen">Generate relay key</button><button class="sm" id="t-arscript">Copy relay script</button></div>
         </details>
+        <div class="aplan" id="t-aplan"></div>
         <div class="btnrow"><button class="sm" id="t-avoices">Voice details (text)</button><button class="sm" id="t-aacct">Plan & characters left</button></div>
         <pre class="live" id="t-aout" style="display:none;max-height:320px"></pre>
       </div>
@@ -1324,7 +1325,42 @@ async function viewSettings(section = "overview") {
   const getJson = (u, fresh) => api(u + (fresh ? "?fresh=1" : ""));
   const models = (k) => async (fresh) => { if (fresh) await saveAll(); return (await getJson(`/api/llm/models/${k}`, fresh)).models; };
   const voices = (k) => async (fresh) => { if (fresh) await saveAll(); return (await getJson(`/api/tts/voices/${k}`, fresh)).voices; };
-  const loaders = { "t-avoice": voices("aiawaaz"), "t-evoice": voices("elevenlabs"), "t-ovoice": voices("openai")};
+  // AI Awaaz: show only the voices your plan includes (what AI Awaaz says, your plan, and what worked or was refused)
+  const AV = { all: false, data: null };
+  const awaazVoices = async (fresh) => {
+    if (fresh) await saveAll();
+    AV.data = await getJson(`/api/tts/voices/aiawaaz`, fresh);
+    drawAplan();
+    return avList();
+  };
+  const avList = () => {
+    const vs = (AV.data && AV.data.voices) || [];
+    const tag = (x) => ({ ...x, info: [x.access === "ok" ? "✓ in your plan" : x.access === "locked" ? `🔒 not in your plan${x.need ? ` (needs ${x.need})` : ""}` : "? not checked", x.info].filter(Boolean).join(" · ") });
+    if (AV.all) return vs.map(tag);
+    // when AI Awaaz's list (or your plan) says which voices are included, keep only those;
+    // otherwise hide the refused ones and mark the rest "not checked" (🔍 Check finds out)
+    const fromList = vs.some((x) => /listed|needs/.test(x.why || ""));
+    return vs.filter((x) => x.access === "ok" || (!fromList && x.access === "unknown")).map(tag);
+  };
+  function drawAplan() {
+    const box = $("#t-aplan"); if (!box || !AV.data) return;
+    const vs = AV.data.voices || [], ok = vs.filter((x) => x.access === "ok").length, lk = vs.filter((x) => x.access === "locked").length, un = vs.length - ok - lk;
+    const ck = AV.data.check || {};
+    const cur = $("#t-avoice").value.trim(), curV = vs.find((x) => x.id === cur || x.name === cur);
+    box.innerHTML = `<div class="hint">${AV.data.plan ? `Your AI Awaaz plan: <b>${esc(AV.data.plan)}</b> · ` : ""}<b>${ok}</b> voice${ok === 1 ? "" : "s"} in your plan${lk ? ` · ${lk} not included` : ""}${un ? ` · ${un} not known yet` : ""}
+        ${curV && curV.access === "locked" ? `<div class="warn">⚠ The chosen voice “${esc(curV.name)}” is not in your plan (${esc(curV.why)}). Choose another one.</div>` : ""}
+        ${ck.running ? `<div><span class="spin"></span> Checking voices: ${ck.done}/${ck.total} (${ck.ok} work, ${ck.locked} not included)…</div>` : ck.total ? `<div>Last check: ${ck.ok} work, ${ck.locked} not included${ck.error ? ` · <span class="warn">${esc(ck.error)}</span>` : ""}</div>` : ""}</div>
+      <div class="btnrow"><label class="check"><input type="checkbox" id="t-aall" ${AV.all ? "checked" : ""}> Show all voices (including ones not in my plan)</label>
+        ${un ? `<button class="sm" id="t-acheck" ${ck.running ? "disabled" : ""} title="Makes one tiny test audio (one word) per voice to see which ones your plan includes. About 8 voices a minute.">🔍 Check which voices my plan includes (${un})</button>` : ""}
+        ${vs.some((x) => /before|refused/.test(x.why || "")) ? `<button class="sm ghost" id="t-aforget" title="Forget what was learned from earlier errors and checks">Reset</button>` : ""}</div>`;
+    $("#t-aall").onchange = (e) => { AV.all = e.target.checked; fillCombo("t-avoice", avList()); };
+    if ($("#t-acheck")) $("#t-acheck").onclick = (e) => act(e.target, async () => { await api("/api/tts/voices/aiawaaz/check", { method: "POST", body: {} }); pollCheck(); });
+    if ($("#t-aforget")) $("#t-aforget").onclick = (e) => act(e.target, async () => { await api("/api/tts/voices/aiawaaz/forget", { method: "POST" }); loadCombo("t-avoice", loaders, true); });
+    if (ck.running) pollCheck();
+  }
+  const pollCheck = () => { clearTimeout(AV.poll); AV.poll = setTimeout(async () => { if (!$("#t-aplan")) return; try { const ck = await api("/api/tts/voices/aiawaaz/check"); if (ck.running) { AV.data.check = ck; drawAplan(); } else loadCombo("t-avoice", loaders, false); } catch (_) {} }, 5000); };
+  $("#t-avoice").addEventListener("input", () => drawAplan());
+  const loaders = { "t-avoice": awaazVoices, "t-evoice": voices("elevenlabs"), "t-ovoice": voices("openai")};
   Object.keys(META.providers).forEach((k) => { loaders[`p-${k}-model`] = models(k); loaders[`p-${k}-backup`] = models(k); });
   wireCombos($("#body"), loaders);
   const keySaved = (k) => has((prov[k] || {}).api_key) || !!(META.providers[k] || {}).no_key;

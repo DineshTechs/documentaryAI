@@ -96,6 +96,7 @@ async function aiawaazSpeech(text, voice) {
   const tools = await c.tools();
   const gen = tools.find((t) => t.name === 'generate_speech');
   if (!gen) throw new Error(`AI Awaaz has no generate_speech tool (found: ${tools.map((t) => t.name).join(', ')}).`);
+  const text0 = text;
   if (s.aiawaaz_enhance) {
     const enh = tools.find((t) => t.name === 'enhance_for_v3');
     if (enh) {
@@ -105,16 +106,34 @@ async function aiawaazSpeech(text, voice) {
     }
   }
   const a = argNames(gen);
-  const args = { [a.text]: text, ...extraOptions() };
   const v = String(voice || s.aiawaaz_voice || '').trim();
-  if (v && !(a.voice in args)) args[a.voice] = await awaazVoiceArg(gen, a.voice, v);
-  let res;
-  try { res = await awaazPaced(() => c.call('generate_speech', args)); }
-  catch (e) {
-    if (!/voice/i.test(e.message) || /audios? a minute|please wait/i.test(e.message)) throw e;
-    const prop = ((gen.inputSchema || {}).properties || {})[a.voice] || {};
-    throw new Error(`${e.message}\nVoice sent as "${a.voice}": ${JSON.stringify(args[a.voice])}\nAI Awaaz expects: ${JSON.stringify(prop).slice(0, 600)}`);
+  const base = { [a.text]: text, ...extraOptions() };
+  // the voice can be written several ways (reference, id, name): the first is the best guess, the rest are tried
+  // only if AI Awaaz says the voice is not in the plan (a wrong reference gets that answer too)
+  const tries = v && !(a.voice in base) ? await awaazVoiceArgs(gen, a.voice, v) : [undefined];
+  let res, planErr = null;
+  for (const val of tries) {
+    const args = val === undefined ? base : { ...base, [a.voice]: val };
+    try { res = await awaazPaced(() => c.call('generate_speech', args)); planErr = null; break; }
+    catch (e) {
+      if (/audios? a minute|please wait/i.test(e.message)) throw e;
+      if (PLAN_ERR.test(e.message)) { planErr = planErr || e; continue; }
+      if (!/voice/i.test(e.message)) throw e;
+      const prop = ((gen.inputSchema || {}).properties || {})[a.voice] || {};
+      throw new Error(`${e.message}\nVoice sent as "${a.voice}": ${JSON.stringify(val)}\nAI Awaaz expects: ${JSON.stringify(prop).slice(0, 600)}`);
+    }
   }
+  if (planErr && s.aiawaaz_enhance && base[a.text] !== text0) {
+    // the plan may not include the expressive (V3) mode the "emotions and pauses" option asks for: plain text once more
+    try { res = await awaazPaced(() => c.call('generate_speech', { ...base, [a.text]: text0, ...(tries[0] !== undefined ? { [a.voice]: tries[0] } : {}) })); planErr = null; learnVoice(v, true, 'works without emotions/pauses'); }
+    catch (e) { if (!PLAN_ERR.test(e.message)) throw e; }
+  }
+  if (planErr) {
+    learnVoice(v, false, planErr.message);
+    throw new Error(`AI Awaaz says the voice "${v}" is not included in your plan (tried it as ${tries.map((x) => JSON.stringify(x)).join(', ')}). `
+      + `Choose another voice in Settings → Narration voice: the list now hides this one. AI Awaaz said: ${planErr.message.slice(0, 300)}`);
+  }
+  learnVoice(v, true);
   const url = audioUrl(res);
   if (!url) throw new Error(`AI Awaaz did not return an audio link: ${resultText(res).slice(0, 300)}`);
   const UA = { 'user-agent': 'DocumentaryStudio/2.1 (+https://github.com/DineshTechs/documentaryAI) Node.js' };
@@ -127,36 +146,140 @@ async function aiawaazSpeech(text, voice) {
   return Buffer.from(await r.arrayBuffer());
 }
 
-// Build the voice argument the way generate_speech's own schema describes it.
-async function awaazVoiceArg(tool, key, v) {
+// Build the voice argument the way generate_speech's own schema describes it. Returns the values to try, best first.
+async function awaazVoiceArgs(tool, key, v) {
   const prop = ((tool.inputSchema || {}).properties || {})[key] || {};
   const type = Array.isArray(prop.type) ? prop.type : [prop.type];
-  // the saved value may be a name: swap it for the reference/id from the voice list
+  // the saved value may be a name: swap it for the reference/id from the voice list (a voice the plan includes first)
   let found = null;
   try {
     const list = await listVoices('aiawaaz');
-    found = list.find((x) => x.id === v) || list.find((x) => x.name.toLowerCase() === v.toLowerCase())
-      || list.find((x) => x.raw && Object.values(x.raw).some((y) => String(y) === v));
+    const rank = (x) => (x.access === 'ok' ? 0 : x.access === 'locked' ? 2 : 1);
+    const all = [...list.filter((x) => x.id === v), ...list.filter((x) => x.name.toLowerCase() === v.toLowerCase()),
+      ...list.filter((x) => x.raw && Object.values(x.raw).some((y) => String(y) === v))];
+    found = all.sort((a, b) => rank(a) - rank(b))[0] || null;
   } catch (_) {}
+  const out = [];
+  const add = (x) => { if (x != null && x !== '' && !out.some((y) => JSON.stringify(y) === JSON.stringify(x))) out.push(x); };
   if (type.includes('object')) {
     if (found && found.raw) {
       const keys = Object.keys(prop.properties || {});
-      return keys.length ? Object.fromEntries(keys.filter((k) => found.raw[k] != null).map((k) => [k, found.raw[k]])) : found.raw;
+      add(keys.length ? Object.fromEntries(keys.filter((k) => found.raw[k] != null).map((k) => [k, found.raw[k]])) : found.raw);
     }
-    try { return JSON.parse(v); } catch (_) { return { id: v }; }
+    try { add(JSON.parse(v)); } catch (_) { add({ id: v }); }
+    return out;
   }
   if (Array.isArray(prop.enum) && prop.enum.length) {
-    return prop.enum.find((e) => e === v) || (found && prop.enum.find((e) => e === found.id || (found.raw && Object.values(found.raw).includes(e))))
-      || prop.enum.find((e) => String(e).toLowerCase().includes(v.toLowerCase())) || v;
+    add(prop.enum.find((e) => e === v) || (found && prop.enum.find((e) => e === found.id || (found.raw && Object.values(found.raw).includes(e))))
+      || prop.enum.find((e) => String(e).toLowerCase().includes(v.toLowerCase())) || v);
+    return out;
   }
-  if (REF_RE.test(v)) return v; // already a reference
+  if (REF_RE.test(v)) add(v); // already a reference
   if (found) {
-    if (REF_RE.test(found.id)) return found.id;
-    const r = found.raw && Object.values(found.raw).find((x) => typeof x === 'string' && REF_RE.test(x));
-    if (r) return r;
-    return found.id;
+    if (REF_RE.test(found.id)) add(found.id);
+    for (const x of Object.values(found.raw || {})) if (typeof x === 'string' && REF_RE.test(x)) add(x);
+    add(found.id);
+    for (const k of ['voice_id', 'voiceId', 'id', 'slug', 'key']) if (found.raw && typeof found.raw[k] !== 'object') add(found.raw[k] != null ? String(found.raw[k]) : null);
+    add(found.name);
   }
+  add(v);
+  return out.slice(0, 4);
+}
+
+// ---------------------------------------------------------------- which voices the plan includes
+// 1) what the voice list itself says (locked / premium / plan columns), 2) the plan from get_account compared with
+// the plan a voice needs, 3) what we learned: voices that worked, and voices AI Awaaz refused for the plan.
+const PLAN_ERR = /not (?:included|available|part of|covered)[^.\n]{0,40}(?:plan|subscription|tier)|(?:plan|subscription|tier)[^.\n]{0,30}(?:does ?n[o']t|doesn't|do not) (?:include|allow|support|cover)|upgrade (?:your|to (?:a |the )?\w+)|requires? (?:a |the )?\w*\s?(?:plan|subscription|tier)|premium voice|only (?:available|for) (?:on |in )?(?:paid|pro|premium|higher)|not allowed (?:on|for|in) your/i;
+const learned = () => store.getSetting('aiawaaz_voice_access', {}) || {};
+function learnVoice(v, ok, msg = '') {
+  if (!v) return;
+  const all = learned();
+  const cur = all[v];
+  if (cur && cur.ok === ok && Date.now() - cur.at < 3600e3) return; // don't write the setting for every line
+  all[v] = { ok, at: Date.now(), ...(msg ? { msg: String(msg).slice(0, 200) } : {}) };
+  store.setSetting('aiawaaz_voice_access', all);
+}
+const PLAN_RANK = [[/enterprise|unlimited|custom|agency/i, 5], [/business|studio|team|scale/i, 4], [/pro\b|premium|professional|advanced/i, 3],
+  [/creator|standard|plus|growth|personal/i, 2], [/starter|basic|lite|mini|hobby|essential/i, 1], [/free|trial|none/i, 0]];
+const planRank = (name) => { if (!name) return null; for (const [re, r] of PLAN_RANK) if (re.test(name)) return r; return null; };
+const truthy = (x) => x === true || x === 1 || /^(true|yes|y|1|✓|✔|✅|available|included|unlocked|allowed)$/i.test(String(x).trim());
+const falsy = (x) => x === false || x === 0 || /^(false|no|n|0|✗|✘|❌|🔒|locked|not included|unavailable|upgrade)$/i.test(String(x).trim());
+// {access: 'ok'|'locked'|null, plan: name of the plan the voice needs, if given}
+function accessOf(o, info = '') {
+  if (!o || typeof o !== 'object') return { access: /🔒|\blocked\b|upgrade|premium only|pro only|not (?:in|included)/i.test(info) ? 'locked' : null, plan: null };
+  const g = (re) => Object.entries(o).filter(([k]) => re.test(k)).map(([, x]) => x);
+  for (const x of g(/^(is_?)?(available|accessible|allowed|included|unlocked|usable|enabled|can_?use|in_?plan|has_?access)$/i)) { if (truthy(x)) return { access: 'ok', plan: null }; if (falsy(x)) return { access: 'locked', plan: null }; }
+  for (const x of g(/^(is_?)?(locked|restricted|requires?_?upgrade|upgrade_?required|premium_?only|pro_?only)$/i)) { if (truthy(x)) return { access: 'locked', plan: null }; if (falsy(x)) return { access: 'ok', plan: null }; }
+  const named = g(/^(required_?plan|min(imum)?_?plan|plan_?required|plans?|tier|access(_?level)?|subscription(_?tier)?|availability)$/i).map(flat).find((x) => x && typeof x === 'string');
+  if (named) {
+    if (falsy(named)) return { access: 'locked', plan: null };
+    if (truthy(named)) return { access: 'ok', plan: null };
+    return { access: null, plan: named };
+  }
+  const prem = g(/^(is_?)?(premium|pro|paid)$/i)[0];
+  if (prem !== undefined && (truthy(prem) || falsy(prem))) return { access: null, plan: truthy(prem) ? 'premium' : 'free' };
+  return { access: /🔒|\blocked\b|premium only|pro only/i.test(info) ? 'locked' : null, plan: null };
+}
+let accountCache = null;
+async function awaazPlan() {
+  if (accountCache && Date.now() - accountCache.t < 10 * 60 * 1000) return accountCache.v;
+  let v = null;
+  try {
+    const c = awaazClient();
+    if ((await c.tools()).some((t) => t.name === 'get_account')) {
+      const res = await c.call('get_account', {});
+      const sc = res && res.structuredContent;
+      const fromObj = (o) => { if (!o || typeof o !== 'object') return null; for (const [k, x] of Object.entries(o)) { if (/^(plan|plan_?name|subscription|tier|current_?plan)$/i.test(k)) { const f = typeof x === 'object' ? (x && (x.name || x.title || x.id)) : x; if (f) return String(f); } if (x && typeof x === 'object') { const d = fromObj(x); if (d) return d; } } return null; };
+      let txt = resultText(res);
+      try { v = fromObj(sc) || fromObj(JSON.parse(txt.trim().replace(/^```\w*\n?|```$/g, ''))); } catch (_) { /* text */ }
+      if (!v) { const m = txt.match(/\b(?:plan|subscription|tier)\b\**\s*[:=\-–]\s*\**\s*([A-Za-z][\w +.-]{1,30})/i); if (m) v = m[1].trim().replace(/[*_`]+$/g, ''); }
+    }
+  } catch (_) { /* no plan info */ }
+  accountCache = { t: Date.now(), v };
   return v;
+}
+// mark every voice with access ('ok' | 'locked' | 'unknown') and where that came from
+async function markAccess(voices) {
+  const plan = await awaazPlan();
+  const mine = planRank(plan), seen = learned();
+  return voices.map((x) => {
+    let { access, plan: need } = accessOf(x.raw, x.info);
+    let why = access ? 'listed by AI Awaaz' : '';
+    if (!access && need && mine !== null && planRank(need) !== null) { access = planRank(need) <= mine ? 'ok' : 'locked'; why = `needs ${need}`; }
+    if (/^(mine|custom|cloned?)[:]/i.test(x.id) && !access) { access = 'ok'; why = 'your own voice'; }
+    const l = seen[x.id] || seen[x.name];
+    if (l) { access = l.ok ? 'ok' : 'locked'; why = l.ok ? 'worked before' : 'refused for your plan'; }
+    return { ...x, access: access || 'unknown', why, need: need || null };
+  });
+}
+
+// Try each voice once with a very short text (a few characters of credit each) to find out which ones the plan includes.
+const checkJob = { running: false };
+async function checkVoices({ onlyUnknown = true } = {}) {
+  if (checkJob.running) return checkJob;
+  const c = awaazClient();
+  const gen = (await c.tools()).find((t) => t.name === 'generate_speech');
+  if (!gen) throw new Error('AI Awaaz has no generate_speech tool.');
+  const a = argNames(gen);
+  const list = await markAccess(await listVoices('aiawaaz'));
+  const todo = list.filter((x) => !onlyUnknown || x.access === 'unknown');
+  Object.assign(checkJob, { running: true, total: todo.length, done: 0, ok: 0, locked: 0, error: null, started: Date.now() });
+  (async () => {
+    for (const x of todo) {
+      try {
+        const vals = await awaazVoiceArgs(gen, a.voice, x.id);
+        let ok = false, msg = '';
+        for (const val of vals.slice(0, 2)) {
+          try { await awaazPaced(() => c.call('generate_speech', { [a.text]: 'नमस्ते', [a.voice]: val })); ok = true; break; }
+          catch (e) { msg = e.message; if (!PLAN_ERR.test(e.message)) break; }
+        }
+        if (ok || PLAN_ERR.test(msg)) { learnVoice(x.id, ok, msg); checkJob[ok ? 'ok' : 'locked']++; }
+      } catch (e) { checkJob.error = e.message; }
+      checkJob.done++;
+    }
+    checkJob.running = false;
+  })().catch((e) => Object.assign(checkJob, { running: false, error: e.message }));
+  return checkJob;
 }
 
 async function aiawaazInfo(what) {
@@ -347,4 +470,5 @@ function uploadNote(provider) {
 }
 
 module.exports = {
-  _awaazPaced: (...a) => awaazPaced(...a), TTS_PROVIDERS, UPLOAD_PROVIDERS, synthesize, settings, uploadNote, aiawaazInfo, listVoices, parseVoiceList, OPENAI_VOICES, argNames, audioUrl, AIAWAAZ_URL };
+  _awaazPaced: (...a) => awaazPaced(...a), TTS_PROVIDERS, UPLOAD_PROVIDERS, synthesize, settings, uploadNote, aiawaazInfo, listVoices, parseVoiceList, OPENAI_VOICES, argNames, audioUrl, AIAWAAZ_URL,
+  markAccess, awaazPlan, checkVoices, checkJob, accessOf, PLAN_ERR, learnVoice };

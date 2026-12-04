@@ -380,3 +380,6 @@ label.follow input { margin: 0; }
 .sb-plan label { margin: 0; white-space: nowrap; }
 .sb-plan select { width: auto; }
 .sb-plan .grow { flex: 1; min-width: 180px; }
+.aplan { margin: 4px 0 8px; }
+.aplan .warn { color: #f2c66d; margin-top: 4px; }
+.aplan .btnrow { margin-top: 6px; align-items: center; }

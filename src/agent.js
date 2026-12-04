@@ -576,10 +576,10 @@ async function executeTool(r, p, name, a) {
         for (let attempt = 0; attempt < 2; attempt++) {
           try { res = await tts.synthesize(l.text, f, null); } catch (e) { res = { ok: false, note: e.message }; }
           if (res.ok && await cutOff(f)) res = { ok: false, note: `the audio came back cut off (${res.seconds} s for ${words} words)` };
-          if (res.ok || /voice reference|voice.*(invalid|not found)|unknown voice|401|403|api key|unauthori|forbidden|credit|balance|insufficient|402|payment/i.test(res.note || '')) break;
+          if (res.ok || /voice reference|voice.*(invalid|not found)|unknown voice|not included in your plan|401|403|api key|unauthori|forbidden|credit|balance|insufficient|402|payment/i.test(res.note || '')) break;
           await new Promise((s2) => setTimeout(s2, 8000));
         }
-        if (!res.ok && !/voice reference|voice.*(invalid|not found)|unknown voice|401|403|api key|unauthori|forbidden|credit|balance|insufficient|402|payment/i.test(res.note || '')) {
+        if (!res.ok && !/voice reference|voice.*(invalid|not found)|unknown voice|not included in your plan|401|403|api key|unauthori|forbidden|credit|balance|insufficient|402|payment/i.test(res.note || '')) {
           // a one-off failure: note it and carry on with the other lines (never leave the rest of the film silent)
           store.addEvent(p.id, 'error', `Voice for ${l.id} failed: ${String(res.note || '').slice(0, 300)}`, { minor: true }); // the agent carries on
           (r.voiceFailed = r.voiceFailed || []).push(l.id);
@@ -589,7 +589,8 @@ async function executeTool(r, p, name, a) {
         if (!res.ok) {
           const err = String(res.note || 'unknown error');
           store.addEvent(p.id, 'error', `Voice for ${l.id} failed: ${err.slice(0, 400)}`, { minor: true }); // the agent reports it
-          const kind = /voice reference|voice.*(invalid|not found)|unknown voice/i.test(err) ? 'the voice chosen in Settings is not accepted'
+          const kind = /not included in your plan/i.test(err) ? 'the voice chosen in Settings is not part of the user\'s AI Awaaz plan: they must pick another voice in Settings → Narration voice (the list there shows only voices their plan includes), then resume'
+            : /voice reference|voice.*(invalid|not found)|unknown voice/i.test(err) ? 'the voice chosen in Settings is not accepted'
             : /credit|quota|balance|insufficient|limit|402|payment/i.test(err) ? 'the voice account is out of credit or hit a limit'
             : /401|403|api key|unauthori|forbidden/i.test(err) ? 'the voice API key is missing or wrong'
             : 'the voice service returned an error';
