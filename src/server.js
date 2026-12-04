@@ -299,6 +299,28 @@ r.get('/api/projects/:id/raw', (req, res, { id }) => {
   loadPiece();
   sendFile(req, res, f, { download: req.query.dl === '1' });
 });
+// a plain slice of a file (downloads of films over the hosting's 500 MB limit: no Content-Range, so it isn't refused)
+r.get('/api/projects/:id/part', (req, res, { id }) => {
+  const p = projectOr404(id);
+  let f;
+  try { f = agent.safePath(p, req.query.path || ''); } catch (_) { throw new HttpError(403, 'Forbidden'); }
+  let st; try { st = fs.statSync(f); } catch (_) { throw new HttpError(404, 'Not found'); }
+  const start = Math.max(0, parseInt(req.query.start || '0', 10) || 0);
+  const len = Math.max(1, Math.min(8 << 20, parseInt(req.query.len || String(2 << 20), 10) || (2 << 20)));
+  const end = Math.min(st.size, start + len) - 1;
+  if (start >= st.size) { res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': 0, 'x-file-size': st.size, 'cache-control': 'no-store' }); return res.end(); }
+  res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': end - start + 1, 'x-file-size': st.size, 'cache-control': 'no-store' });
+  const rs = fs.createReadStream(f, { start, end });
+  res.on('close', () => rs.destroy()); rs.on('error', () => res.destroy()); rs.pipe(res);
+});
+// lighter 720p copy for the Preview tab when a film is too big for the hosting
+r.get('/api/projects/:id/preview-copy', (req, res, { id }) => { const p = projectOr404(id); json(res, require('./previewcopy').status(root(p), String(req.query.path || p.final_video || ''))); });
+r.post('/api/projects/:id/preview-copy', async (req, res, { id }) => {
+  const p = projectOr404(id);
+  const src = String((await jsonBody(req)).path || p.final_video || '');
+  agent.safePath(p, src);
+  json(res, require('./previewcopy').start(root(p), src));
+});
 // why won't a video play? size, can the file be read start to end, where the index (moov) is, codecs
 r.get('/api/projects/:id/video-check', async (req, res, { id }) => {
   const p = projectOr404(id);

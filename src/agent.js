@@ -460,7 +460,13 @@ async function render(r, p, cmd, opts, label) {
       r.current = `${label}: ${pct}% (${what})`;
       if (Date.now() - last > 2500) { last = Date.now(); r.log(`${label}: ${done}/${total} frames · ${what}`); }
     });
-    try { return await r.job.promise; } finally { r.job = null; }
+    let res;
+    try { res = await r.job.promise; } finally { r.job = null; }
+    // a final film over the hosting's 500 MB limit can't be previewed: make a 720p preview copy in the background
+    if (res && res.ok && cmd === 'film' && opts.quality !== 'draft') {
+      try { const pc = require('./previewcopy'); if (pc.needs(projectRoot(p), res.video)) { pc.start(projectRoot(p), res.video); r.log('The film is over 450 MB: making a lighter 720p copy for the Preview tab.'); } } catch (_) { /* optional */ }
+    }
+    return res;
   });
 }
 

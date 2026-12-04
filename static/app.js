@@ -45,44 +45,34 @@ const rawUrl = (pid, path, dl) => `/api/projects/${pid}/raw?path=${encodeURIComp
 // Downloads go in 4 MB pieces: the hosting refuses one big response ("413 Request Entity Too Large" for films over ~100 MB)
 async function downloadInPieces(a) {
   const u = new URL(a.href, location.href);
-  u.searchParams.delete("dl");
-  const name = (u.searchParams.get("path") || "file").split("/").pop();
-  const label = a.textContent;
-  let PIECE = await streamPiece(), shrunk = false;
-  let handle = null, writer = null;
+  const file = u.searchParams.get("path") || "";
+  const pid = (u.pathname.match(/\/projects\/(\d+)\//) || [])[1];
+  const name = file.split("/").pop() || "file";
+  const label = a.textContent, PIECE = 2 * 1024 * 1024;
+  let writer = null;
   if (window.showSaveFilePicker) {
-    try { handle = await window.showSaveFilePicker({ suggestedName: name }); writer = await handle.createWritable(); }
-    catch (e) { if (e && e.name === "AbortError") return; handle = null; }
+    try { writer = await (await window.showSaveFilePicker({ suggestedName: name })).createWritable(); }
+    catch (e) { if (e && e.name === "AbortError") return; writer = null; }
   }
   const parts = [];
   a.classList.add("busy");
   try {
     let start = 0, total = null;
     while (total === null || start < total) {
-      let r, tries = 0;
+      let r, buf, tries = 0;
       for (;;) {
         try {
-          r = await fetch(u, { headers: { range: `bytes=${start}-${start + PIECE - 1}` }, cache: "no-store" });
-          if (r.ok) break;
-          // the hosting refused a piece this big: halve it, tell the server (videos use it too) and go on
-          if (r.status === 413 && PIECE > 512 * 1024) { PIECE = Math.floor(PIECE / 2); shrunk = true; continue; }
-          throw new Error(`HTTP ${r.status}`);
-        }
-        catch (e) { if (++tries >= 4) throw e; await new Promise((ok) => setTimeout(ok, 1500 * tries)); }
+          r = await fetch(`/api/projects/${pid}/part?path=${encodeURIComponent(file)}&start=${start}&len=${PIECE}&t=${Date.now()}`, { cache: "no-store" });
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          buf = await r.arrayBuffer();
+          if (+r.headers.get("content-length") && buf.byteLength < +r.headers.get("content-length")) throw new Error("piece cut off");
+          break;
+        } catch (e) { if (++tries >= 5) throw e; await new Promise((ok) => setTimeout(ok, 1500 * tries)); }
       }
-      let buf;
-      try { buf = await r.arrayBuffer(); } catch (_) { buf = null; }
-      const want = +r.headers.get("content-length") || 0;
-      if (!buf || (want && buf.byteLength < want)) { // the hosting cut the piece off: smaller pieces
-        if (PIECE > 512 * 1024) { PIECE = Math.floor(PIECE / 2); shrunk = true; continue; }
-        throw new Error("the connection was cut off (even in small pieces): open the Preview tab and use Check video");
-      }
-      if (r.status === 200) total = buf.byteLength; // small file sent whole
-      else { const m = (r.headers.get("content-range") || "").match(/\/(\d+)/); total = m ? +m[1] : start + buf.byteLength; }
-      if (shrunk) { setStreamPiece(PIECE); shrunk = false; } // a smaller piece worked: use it for videos too
+      total = +r.headers.get("x-file-size") || (start + buf.byteLength);
+      if (!buf.byteLength) break;
       if (writer) await writer.write(buf); else parts.push(buf);
       start += buf.byteLength;
-      if (!buf.byteLength) break;
       a.textContent = `⬇ ${Math.min(100, Math.round((start / total) * 100))}% of ${(total / 1048576).toFixed(0)} MB`;
     }
     if (writer) await writer.close();
@@ -679,15 +669,35 @@ function tabPreview(el) {
   const vids = PV.files.filter((f) => isVid(f.path)).sort((a, b) => b.mtime - a.mtime);
   const stills = PV.files.filter((f) => isImg(f.path) && !f.path.startsWith("uploads/") && /still|contact|strip|review|frame|preview|out\//i.test(f.path)).sort((a, b) => b.mtime - a.mtime).slice(0, 24);
   if (!PV.files.length) { refreshFiles(); }
-  const main = p.final_video || (vids[0] && vids[0].path);
+  const main0 = p.final_video || (vids[0] && vids[0].path);
+  const bigOf = (f) => { const x = PV.files.find((y) => y.path === f); return x && x.size > (window.PV_BIG_MB || 450) * 1048576; };
+  const pvName = (f) => f.replace(/\.mp4$/i, "") + ".preview.mp4";
+  const hasPv = (f) => { const a = PV.files.find((y) => y.path === f), b = PV.files.find((y) => y.path === pvName(f)); return a && b && b.mtime >= a.mtime; };
+  const main = main0 && bigOf(main0) && hasPv(main0) ? pvName(main0) : main0;
   const renderBar = `<div style="display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap"><button class="sm" id="r-draft" ${p.running ? "disabled" : ""}>Render 30 s draft</button><button class="sm" id="r-final" ${p.running ? "disabled" : ""}>Render final film</button><span class="hint">Renders film.json as it is now, without the agent.</span></div>`;
-  el.innerHTML = renderBar + (main ? `<div class="viewer" style="margin:0"><video controls preload="metadata" playsinline id="pv" src="${rawUrl(p.id, main)}"></video>
+  const bigNote = main0 && bigOf(main0) ? (main !== main0
+    ? `<div class="hint" style="margin-bottom:6px">Showing a lighter 720p copy: the full film (${(PV.files.find((y) => y.path === main0).size / 1048576).toFixed(0)} MB) is over your hosting's 500 MB limit for playing in the browser. ⬇ MP4 downloads the full-quality film.</div>`
+    : `<div class="hint warn" id="pv-big" style="margin-bottom:6px">This film is ${(PV.files.find((y) => y.path === main0).size / 1048576).toFixed(0)} MB, over your hosting's 500 MB limit for playing in the browser. <span id="pv-copy">Making a lighter 720p copy…</span></div>`) : "";
+  el.innerHTML = renderBar + bigNote + (main ? `<div class="viewer" style="margin:0"><video controls preload="metadata" playsinline id="pv" src="${rawUrl(p.id, main)}"></video>
       <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px"><code>${esc(main)}</code>
-      <span><button class="sm ghost" id="pv-check">🔍 Check video</button> <a class="btn sm" href="${rawUrl(p.id, main, true)}">⬇ MP4</a> ${p.final_srt ? `<a class="btn sm" href="${rawUrl(p.id, p.final_srt, true)}">⬇ SRT</a>` : ""}</span></div></div>`
+      <span><button class="sm ghost" id="pv-check">🔍 Check video</button> <a class="btn sm" href="${rawUrl(p.id, main0, true)}">⬇ MP4</a> ${p.final_srt ? `<a class="btn sm" href="${rawUrl(p.id, p.final_srt, true)}">⬇ SRT</a>` : ""}</span></div></div>`
     : `<div class="empty" style="padding:30px">No video rendered yet. Drafts and the final film show up here.</div>`);
   if (vids.length > 1) el.innerHTML += `<h3 style="margin-top:18px">All renders</h3><div class="chips">${vids.map((v) => `<span class="chip" data-v="${esc(v.path)}">${esc(v.path)} · ${ago(v.mtime)}</span>`).join("")}</div>`;
   if (stills.length) el.innerHTML += `<h3 style="margin-top:18px">Review stills</h3><div class="thumbs">${stills.map((s) => fileThumb(p.id, s.path)).join("")}</div>`;
   $$("[data-v]", el).forEach((c) => (c.onclick = () => { $("#pv").dataset.path = c.dataset.v; delete $("#pv").dataset.fixing; $("#pv").src = rawUrl(p.id, c.dataset.v); }));
+  if ($("#pv-big", el)) {
+    const pid = p.id, src = main0;
+    const poll = async (startIt) => {
+      if (PV.tab !== "preview" || PV.pid !== pid) return;
+      try {
+        const j = startIt ? await api(`/api/projects/${pid}/preview-copy`, { method: "POST", body: { path: src } }) : (await api(`/api/projects/${pid}/preview-copy?path=${encodeURIComponent(src)}`)).job;
+        if (j && j.error) { $("#pv-copy").textContent = `Could not make the copy: ${j.error}`; return; }
+        if (j && j.running) { $("#pv-copy").textContent = `Making a lighter 720p copy… ${j.pct || 0}%`; setTimeout(() => poll(false), 4000); return; }
+        await refreshFiles(); if (PV.tab === "preview" && PV.pid === pid) tabPreview($("#tab"));
+      } catch (e) { $("#pv-copy").textContent = e.message; }
+    };
+    poll(true);
+  }
   if ($("#pv-check")) $("#pv-check").onclick = () => showVideoCheck($("#pv"), p.id, $("#pv").dataset.path);
   if ($("#pv")) { $("#pv").dataset.path = main; $("#pv").addEventListener("error", () => fixVideo($("#pv"), p.id, $("#pv").dataset.path)); }
   const manual = (q) => (e) => act(e.target, async () => { await api(`/api/projects/${p.id}/render`, { method: "POST", body: { quality: q } }); toast("Rendering… progress shows in the Agent panel"); });
