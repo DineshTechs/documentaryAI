@@ -70,7 +70,13 @@ async function downloadInPieces(a) {
         }
         catch (e) { if (++tries >= 4) throw e; await new Promise((ok) => setTimeout(ok, 1500 * tries)); }
       }
-      const buf = await r.arrayBuffer();
+      let buf;
+      try { buf = await r.arrayBuffer(); } catch (_) { buf = null; }
+      const want = +r.headers.get("content-length") || 0;
+      if (!buf || (want && buf.byteLength < want)) { // the hosting cut the piece off: smaller pieces
+        if (PIECE > 128 * 1024) { PIECE = Math.floor(PIECE / 2); setStreamPiece(PIECE); continue; }
+        throw new Error("the connection was cut off");
+      }
       if (r.status === 200) total = buf.byteLength; // small file sent whole
       else { const m = (r.headers.get("content-range") || "").match(/\/(\d+)/); total = m ? +m[1] : start + buf.byteLength; }
       if (writer) await writer.write(buf); else parts.push(buf);
@@ -90,7 +96,7 @@ async function downloadInPieces(a) {
 }
 async function streamPiece() {
   try { const h = await (await fetch("/api/health", { cache: "no-store" })).json(); if (h.piece_kb) return h.piece_kb * 1024; } catch (_) {}
-  return 4 * 1024 * 1024;
+  return 2 * 1024 * 1024;
 }
 function setStreamPiece(bytes) { api("/api/stream-piece", { method: "POST", body: { kb: Math.floor(bytes / 1024) } }).catch(() => {}); }
 // a video that won't load: find the piece size the hosting allows (largest that is not refused), tell the server, retry
@@ -101,7 +107,8 @@ async function fixVideo(v, pid, path) {
   const u = `/api/projects/${pid}/raw?path=${encodeURIComponent(path)}`;
   for (let i = 0; i < 6; i++) {
     let st = 0;
-    try { st = (await fetch(u, { headers: { range: `bytes=0-${piece - 1}` }, cache: "no-store" })).status; } catch (_) { st = 0; }
+    let got = 0;
+    try { const r = await fetch(u, { headers: { range: `bytes=0-${piece - 1}` }, cache: "no-store" }); st = r.status; const want = +r.headers.get("content-length") || 0; got = (await r.arrayBuffer()).byteLength; if ((st === 206 || st === 200) && want && got < want) st = 413; } catch (_) { st = got ? 413 : 0; }
     if (st === 206 || st === 200) break;
     if (st !== 413 || piece <= 128 * 1024) { toast(`The video can't be loaded (HTTP ${st || "network error"}).`, true); return; }
     piece = Math.floor(piece / 2);
