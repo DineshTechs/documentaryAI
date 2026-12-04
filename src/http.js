@@ -113,6 +113,8 @@ function send(res, status, body, headers = {}) {
 }
 const json = (res, data, status = 200, headers = {}) => send(res, status, JSON.stringify(data), { 'content-type': 'application/json; charset=utf-8', ...headers });
 
+// size of one piece of a streamed video (the hosting refuses big responses; learned from the browser if 4 MB is too much)
+const PIECE = { bytes: 4 * 1024 * 1024 };
 function sendFile(req, res, file, { download = false, cache = false } = {}) {
   let st;
   try { st = fs.statSync(file); } catch (_) { return json(res, { error: 'Not found' }, 404); }
@@ -138,7 +140,7 @@ function sendFile(req, res, file, { download = false, cache = false } = {}) {
     if (start > end) { res.writeHead(416, { 'content-range': `bytes */${st.size}` }); return res.end(); }
     // video/audio players ask for "bytes=0-" (the whole file): answer in 4 MB pieces, they ask for the next one when
     // they need it. Short requests keep the server free and the preview starts at once even for a 1 GB film.
-    if (!download && /^(video|audio)\//.test(headers['content-type'])) end = Math.min(end, start + 4 * 1024 * 1024 - 1);
+    if (!download && /^(video|audio)\//.test(headers['content-type'])) end = Math.min(end, start + PIECE.bytes - 1);
     res.writeHead(206, { ...headers, 'content-range': `bytes ${start}-${end}/${st.size}`, 'content-length': end - start + 1 });
     if (req.method === 'HEAD') return res.end();
     return pipe({ start, end });
@@ -148,4 +150,4 @@ function sendFile(req, res, file, { download = false, cache = false } = {}) {
   pipe({});
 }
 
-module.exports = { Router, HttpError, jsonBody, multipart, readCookie, cookieHeader, json, send, sendFile, mimeOf };
+module.exports = { Router, HttpError, jsonBody, multipart, readCookie, cookieHeader, json, send, sendFile, mimeOf, PIECE };

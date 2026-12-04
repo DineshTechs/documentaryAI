@@ -47,7 +47,8 @@ async function downloadInPieces(a) {
   const u = new URL(a.href, location.href);
   u.searchParams.delete("dl");
   const name = (u.searchParams.get("path") || "file").split("/").pop();
-  const label = a.textContent, PIECE = 4 * 1024 * 1024;
+  const label = a.textContent;
+  let PIECE = await streamPiece();
   let handle = null, writer = null;
   if (window.showSaveFilePicker) {
     try { handle = await window.showSaveFilePicker({ suggestedName: name }); writer = await handle.createWritable(); }
@@ -60,7 +61,13 @@ async function downloadInPieces(a) {
     while (total === null || start < total) {
       let r, tries = 0;
       for (;;) {
-        try { r = await fetch(u, { headers: { range: `bytes=${start}-${start + PIECE - 1}` }, cache: "no-store" }); if (r.ok) break; throw new Error(`HTTP ${r.status}`); }
+        try {
+          r = await fetch(u, { headers: { range: `bytes=${start}-${start + PIECE - 1}` }, cache: "no-store" });
+          if (r.ok) break;
+          // the hosting refused a piece this big: halve it, tell the server (videos use it too) and go on
+          if (r.status === 413 && PIECE > 128 * 1024) { PIECE = Math.floor(PIECE / 2); setStreamPiece(PIECE); continue; }
+          throw new Error(`HTTP ${r.status}`);
+        }
         catch (e) { if (++tries >= 4) throw e; await new Promise((ok) => setTimeout(ok, 1500 * tries)); }
       }
       const buf = await r.arrayBuffer();
@@ -80,6 +87,29 @@ async function downloadInPieces(a) {
     toast(`Downloaded ${name}`);
   } catch (e) { if (writer) try { await writer.abort(); } catch (_) {} toast(`Download failed: ${e.message}`, true); }
   finally { a.textContent = label; a.classList.remove("busy"); }
+}
+async function streamPiece() {
+  try { const h = await (await fetch("/api/health", { cache: "no-store" })).json(); if (h.piece_kb) return h.piece_kb * 1024; } catch (_) {}
+  return 4 * 1024 * 1024;
+}
+function setStreamPiece(bytes) { api("/api/stream-piece", { method: "POST", body: { kb: Math.floor(bytes / 1024) } }).catch(() => {}); }
+// a video that won't load: find the piece size the hosting allows (largest that is not refused), tell the server, retry
+async function fixVideo(v, pid, path) {
+  if (v.dataset.fixing) return;
+  v.dataset.fixing = "1";
+  let piece = await streamPiece();
+  const u = `/api/projects/${pid}/raw?path=${encodeURIComponent(path)}`;
+  for (let i = 0; i < 6; i++) {
+    let st = 0;
+    try { st = (await fetch(u, { headers: { range: `bytes=0-${piece - 1}` }, cache: "no-store" })).status; } catch (_) { st = 0; }
+    if (st === 206 || st === 200) break;
+    if (st !== 413 || piece <= 128 * 1024) { toast(`The video can't be loaded (HTTP ${st || "network error"}).`, true); return; }
+    piece = Math.floor(piece / 2);
+  }
+  setStreamPiece(piece);
+  await new Promise((ok) => setTimeout(ok, 600));
+  v.src = rawUrl(pid, path);
+  toast(`Video now loads in ${Math.round(piece / 1024)} KB pieces`);
 }
 document.addEventListener("click", (e) => {
   const a = e.target.closest && e.target.closest('a[href*="/raw?"][href*="dl=1"]');
@@ -626,7 +656,8 @@ function tabPreview(el) {
     : `<div class="empty" style="padding:30px">No video rendered yet. Drafts and the final film show up here.</div>`);
   if (vids.length > 1) el.innerHTML += `<h3 style="margin-top:18px">All renders</h3><div class="chips">${vids.map((v) => `<span class="chip" data-v="${esc(v.path)}">${esc(v.path)} · ${ago(v.mtime)}</span>`).join("")}</div>`;
   if (stills.length) el.innerHTML += `<h3 style="margin-top:18px">Review stills</h3><div class="thumbs">${stills.map((s) => fileThumb(p.id, s.path)).join("")}</div>`;
-  $$("[data-v]", el).forEach((c) => (c.onclick = () => { $("#pv").src = rawUrl(p.id, c.dataset.v); }));
+  $$("[data-v]", el).forEach((c) => (c.onclick = () => { $("#pv").dataset.path = c.dataset.v; delete $("#pv").dataset.fixing; $("#pv").src = rawUrl(p.id, c.dataset.v); }));
+  if ($("#pv")) { $("#pv").dataset.path = main; $("#pv").addEventListener("error", () => fixVideo($("#pv"), p.id, $("#pv").dataset.path)); }
   const manual = (q) => (e) => act(e.target, async () => { await api(`/api/projects/${p.id}/render`, { method: "POST", body: { quality: q } }); toast("Rendering… progress shows in the Agent panel"); });
   if ($("#r-draft", el)) $("#r-draft", el).onclick = manual("draft");
   if ($("#r-final", el)) $("#r-final", el).onclick = manual("final");

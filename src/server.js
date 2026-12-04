@@ -15,6 +15,9 @@ const seo = require('./seo');
 const research = require('./research');
 const { LOOKS } = require('./renderer/looks');
 const { Router, HttpError, jsonBody, multipart, readCookie, cookieHeader, json, sendFile } = require('./http');
+const httpLib = require('./http');
+let pieceLoaded = false;
+const loadPiece = () => { if (pieceLoaded) return; pieceLoaded = true; const kb = +store.getSetting('stream_piece_kb', 0); if (kb >= 128) httpLib.PIECE.bytes = kb * 1024; };
 
 const STATIC = path.join(config.ROOT, 'static');
 const r = new Router();
@@ -44,7 +47,20 @@ const COMMIT = (() => {
     catch (_) { const m = fs.readFileSync(path.join(g, 'packed-refs'), 'utf8').split('\n').find((l) => l.endsWith(` ${ref}`)); return m ? m.slice(0, 7) : null; }
   } catch (_) { return null; }
 })();
-r.get('/api/health', (req, res) => json(res, { ok: true, app: 'documentary-studio', logged_in: loggedIn(req), commit: COMMIT, started: STARTED, pieces: '4MB' }));
+r.get('/api/health', (req, res) => json(res, { ok: true, app: 'documentary-studio', logged_in: loggedIn(req), commit: COMMIT, started: STARTED, piece_kb: (loadPiece(), 0) || Math.round(httpLib.PIECE.bytes / 1024) }));
+// test how big a response the hosting lets through: /api/health/bytes?kb=2048 (plain text, max 32 MB)
+r.get('/api/health/bytes', (req, res) => {
+  const kb = Math.max(1, Math.min(32768, parseInt(req.query.kb || '1024', 10) || 1024));
+  const line = 'documentary-studio size test '.padEnd(1023, '.') + '\n';
+  res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'content-length': kb * 1024, 'cache-control': 'no-store' });
+  let n = 0; const more = () => { while (n < kb) { n++; if (!res.write(line)) return res.once('drain', more); } res.end(); }; more();
+});
+// the browser found the largest piece the hosting allows: use it for videos too
+r.post('/api/stream-piece', async (req, res) => {
+  const kb = Math.max(128, Math.min(16384, parseInt((await jsonBody(req)).kb, 10) || 4096));
+  httpLib.PIECE.bytes = kb * 1024; store.setSetting('stream_piece_kb', kb);
+  json(res, { piece_kb: kb });
+});
 // Too many wrong passwords from one address → locked for 15 minutes (the app can be on the internet)
 const FAILS = new Map();
 const clientIp = (req) => String(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
@@ -280,6 +296,7 @@ r.get('/api/projects/:id/raw', (req, res, { id }) => {
   const p = projectOr404(id);
   let f;
   try { f = agent.safePath(p, req.query.path || ''); } catch (_) { throw new HttpError(403, 'Forbidden'); }
+  loadPiece();
   sendFile(req, res, f, { download: req.query.dl === '1' });
 });
 r.put('/api/projects/:id/file', async (req, res, { id }) => {
@@ -496,7 +513,7 @@ async function handle(req, res) {
       if (!f.startsWith(STATIC + path.sep)) throw new HttpError(403, 'Forbidden');
       return sendFile(req, res, f, { cache: false });
     }
-    const open = ['/api/login', '/api/health'];
+    const open = ['/api/login', '/api/health', '/api/health/bytes'];
     const isOpen = open.includes(pathname) || pathname.startsWith('/telegram/webhook/');
     if ((pathname.startsWith('/api/') || pathname.startsWith('/oauth/')) && !isOpen && !loggedIn(req)) {
       return json(res, { error: 'Not logged in' }, 401);
