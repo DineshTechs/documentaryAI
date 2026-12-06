@@ -47,6 +47,11 @@ const COMMIT = (() => {
     catch (_) { const m = fs.readFileSync(path.join(g, 'packed-refs'), 'utf8').split('\n').find((l) => l.endsWith(` ${ref}`)); return m ? m.slice(0, 7) : null; }
   } catch (_) { return null; }
 })();
+// public Privacy Policy and Terms of Service (needed for Google's OAuth consent screen)
+const legal = require('./legal');
+const htmlPage = (res, html) => { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' }); res.end(html); };
+for (const u of ['/privacy', '/privacy-policy']) r.get(u, (req, res) => htmlPage(res, legal.privacy(req.headers.host)));
+for (const u of ['/terms', '/terms-of-service', '/tos']) r.get(u, (req, res) => htmlPage(res, legal.terms(req.headers.host)));
 r.get('/api/health', (req, res) => json(res, { ok: true, app: 'documentary-studio', logged_in: loggedIn(req), commit: COMMIT, started: STARTED, piece_kb: (loadPiece(), 0) || Math.round(httpLib.PIECE.bytes / 1024) }));
 // test how big a response the hosting lets through: /api/health/bytes?kb=2048 (plain text, max 32 MB)
 r.get('/api/health/bytes', (req, res) => {

@@ -187,7 +187,8 @@ function renderLogin() {
   $("#app").innerHTML = `<div class="login"><form class="card" id="lf">
     <div class="brand" style="padding:0 0 18px"><div class="reel"></div><div><b>Documentary Studio</b><small>cinematic films</small></div></div>
     <label>Password</label><input type="password" id="pw" autofocus>
-    <button class="primary" style="width:100%;margin-top:16px;justify-content:center">Log in</button></form></div>`;
+    <button class="primary" style="width:100%;margin-top:16px;justify-content:center">Log in</button>
+    <div class="hint" style="text-align:center;margin-top:14px"><a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Service</a></div></form></div>`;
   $("#lf").onsubmit = async (e) => {
     e.preventDefault();
     try { await api("/api/login", { method: "POST", body: { password: $("#pw").value } }); route(); }
@@ -1293,6 +1294,7 @@ async function viewSettings(section = "overview") {
       <details class="chdetails" ${ch.url ? "" : "open"}><summary>Details (filled in automatically; you can still edit them)</summary>
       <div class="row">${field("c-name", "Channel name", ch.name)}${combo("c-lang", "Language of your videos", ch.language || "English", { ph: "e.g. Bhojpuri" })}</div>
       <label for="c-style">Style, audience and tone</label><textarea id="c-style" placeholder="e.g. Calm, authoritative narration. History mysteries for adults 25-45. No sensationalism; always cite sources.">${esc(ch.style || "")}</textarea>
+      <div class="row">${field("c-email", "Contact email (shown on the Privacy & Terms pages)", ch.contact_email || "", { ph: "you@example.com" })}<div class="hint" style="align-self:end">Public pages: <a href="/privacy" target="_blank">/privacy</a> · <a href="/terms" target="_blank">/terms</a></div></div>
       <label for="c-footer">Description footer (added to every video description)</label><textarea id="c-footer" placeholder="Subscribe for more… · Music: … · Business: …">${esc(ch.footer || "")}</textarea>
       </details>
     </section>
@@ -1541,7 +1543,7 @@ async function viewSettings(section = "overview") {
     const llm_prices = {};
     $$("[data-price]").forEach((i) => { (llm_prices[i.dataset.price] = llm_prices[i.dataset.price] || {})[i.dataset.f] = i.value.trim().replace(/^\$/, ""); });
     return { providers, llm_prices, llm_priority: $$("[data-prio]").filter((c) => c.checked).map((c) => c.dataset.prio), llm_order: $$("[data-prio]").map((c) => c.dataset.prio),
-      channel: { ...(s.channel || {}), url: $("#c-url").value.trim(), name: $("#c-name").value, language: $("#c-lang").value, style: $("#c-style").value, footer: $("#c-footer").value },
+      channel: { ...(s.channel || {}), url: $("#c-url").value.trim(), name: $("#c-name").value, language: $("#c-lang").value, style: $("#c-style").value, footer: $("#c-footer").value, contact_email: $("#c-email").value.trim() },
       tts: { provider: ($('input[name="t-prov"]:checked') || {}).value || "none", openai_key: $("#t-okey").value, openai_voice: $("#t-ovoice").value, openai_model: $("#t-omodel").value, openai_instructions: $("#t-oinst").value,
         elevenlabs_key: $("#t-ekey").value, elevenlabs_voice: $("#t-evoice").value, elevenlabs_model: $("#t-emodel").value,
         aiawaaz_relay_url: $("#t-arelay").value.trim(), aiawaaz_relay_key: $("#t-arkey").value.trim(),
