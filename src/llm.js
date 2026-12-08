@@ -13,6 +13,8 @@ const PROVIDERS = {
   gemini: { label: 'Google Gemini', base_url: 'https://generativelanguage.googleapis.com/v1beta/openai', kind: 'openai', model_hint: 'your Gemini model id' },
   openrouter: { label: 'OpenRouter', base_url: 'https://openrouter.ai/api/v1', kind: 'openai', model_hint: 'e.g. anthropic/claude-sonnet-5-5' },
   deepseek: { label: 'DeepSeek', base_url: 'https://api.deepseek.com/v1', kind: 'openai', model_hint: 'e.g. deepseek-flash' },
+  nvidia: { label: 'NVIDIA (build.nvidia.com, free)', base_url: 'https://integrate.api.nvidia.com/v1', kind: 'openai', model_hint: 'e.g. deepseek-ai/deepseek-v3.1',
+    note: 'Free key (nvapi-…) from build.nvidia.com → Settings → API Keys (free NVIDIA Developer account, no card). Many open models (DeepSeek, Qwen, Llama, Kimi, Nemotron, GPT-OSS…) behind one key; free use is rate-limited. Pick a model that supports tool calling, e.g. a recent DeepSeek, Qwen or Kimi model.' },
   groq: { label: 'Groq', base_url: 'https://api.groq.com/openai/v1', kind: 'openai', model_hint: 'your Groq model id' },
   mistral: { label: 'Mistral', base_url: 'https://api.mistral.ai/v1', kind: 'openai', model_hint: 'e.g. mistral-large-latest' },
   xai: { label: 'xAI (Grok)', base_url: 'https://api.x.ai/v1', kind: 'openai', model_hint: 'your Grok model id' },
@@ -188,6 +190,8 @@ async function listModels(name, fresh = false) {
     return { id, name: id, info: info || (typeof m.description === 'string' ? m.description.slice(0, 80) : ''), created: m.created || (m.created_at ? Date.parse(m.created_at) / 1000 : 0) };
   }).filter(Boolean);
   if (!['custom', 'openrouter', 'pollinations'].includes(name)) models = models.filter((m) => !NOT_CHAT.test(m.id));
+  if (name === 'nvidia') models = models.filter((m) => !/reward|retriever|nemoretriever|embedqa|nv-?embed|bge-|e5-|arctic-embed|safety|nemoguard|llama-guard|shieldgemma|parakeet|riva|canary|fastpitch|clip|deplot|kosmos|neva|fuyu|paligemma|cosmos|sdxl|stable-diffusion|flux|nvclip|grounding|cuopt|genmol|molmim|esm|diffdock|alphafold|openfold|proteinmpnn|rfdiffusion|evo2|usdcode|starcoder|codegemma|deepseek-coder|codellama/i.test(m.id))
+    .map((m) => ({ ...m, info: [m.info !== m.id.split('/')[0] ? m.info : '', m.id.split('/')[0]].filter(Boolean).join(' · ') }));
   models.sort((a, b) => (b.created || 0) - (a.created || 0) || a.id.localeCompare(b.id));
   modelCache.set(ck, { t: Date.now(), v: models });
   return models;
@@ -307,7 +311,8 @@ function toOpenAI(system, messages, provider = null, { images = true, gemini = p
 
 async function chatOpenAI(cfg, model, system, messages, tools, maxTokens, provider, retries = 4) {
   const key = `${provider}|${model}`;
-  const images = !TEXT_ONLY_PROVIDERS.has(provider) && !textOnlyModels.has(key) && !cfg.text_only;
+  const images = !TEXT_ONLY_PROVIDERS.has(provider) && !textOnlyModels.has(key) && !cfg.text_only
+    && (provider !== 'nvidia' || /vision|\bvl\b|-vl-|vlm|llama-4|multimodal|omni|gemma-3/i.test(model));
   try { return await chatOpenAIOnce(cfg, model, system, messages, tools, maxTokens, provider, retries, images); }
   catch (e) {
     // the model refused the pictures: remember it and send text only
@@ -382,7 +387,7 @@ const PRICE_TABLE = [
   [/deepseek.*flash/i, [0.3, 1.2, 0.006, 0]], // official peak rates (off-peak is half), Nov 2026
   [/deepseek.*pro/i, [1.32, 3.96, 0.044, 0]],
 ];
-const FREE_PROVIDERS = { pollinations: 'free', gemini: 'free tier' }; // Gemini: set a price if billing is on
+const FREE_PROVIDERS = { pollinations: 'free', gemini: 'free tier', nvidia: 'free (NVIDIA Build)' }; // Gemini: set a price if billing is on
 function priceFor(provider, model) {
   const own = (store.getSetting('llm_prices', {}) || {})[model];
   if (own && own.in !== '' && own.in != null) return { p: [+own.in || 0, +own.out || 0, own.cache != null && own.cache !== '' ? +own.cache : (+own.in || 0) * 0.1, (+own.in || 0) * 1.25], source: 'yours' };
