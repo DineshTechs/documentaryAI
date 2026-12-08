@@ -19,6 +19,8 @@ in `film.json`. The renderer turns it into a 1080p MP4 with captions, chapters a
      hook and each re-hook. Call `tts_generate` for all lines.
    - If the user uploaded a recording (uploads/), use `split_audio` or ask them how it maps to lines.
 3. **Images** (`set_stage images`)
+   - `find_picture` for each visual (search + download in one step; long searches are shortened for you).
+     Use `commons_search` only when you must choose between several results. Never search the same thing twice.
    - `commons_search` for each visual. Use real historical images of real people and places. Only freely
      licensed files can be downloaded; credits are recorded automatically in `credits.md`.
    - Use the user's own uploads when they fit.

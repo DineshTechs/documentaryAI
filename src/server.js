@@ -50,6 +50,9 @@ const COMMIT = (() => {
 // public Privacy Policy and Terms of Service (needed for Google's OAuth consent screen)
 const legal = require('./legal');
 const htmlPage = (res, html) => { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' }); res.end(html); };
+// "/" : public home page for visitors (Google checks it); the app itself for the logged-in owner. /login always opens the app.
+r.get('/', (req, res) => (loggedIn(req) ? sendFile(req, res, path.join(STATIC, 'index.html')) : htmlPage(res, legal.home(req.headers.host))));
+for (const u of ['/login', '/app']) r.get(u, (req, res) => sendFile(req, res, path.join(STATIC, 'index.html')));
 for (const u of ['/privacy', '/privacy-policy']) r.get(u, (req, res) => htmlPage(res, legal.privacy(req.headers.host)));
 for (const u of ['/terms', '/terms-of-service', '/tos']) r.get(u, (req, res) => htmlPage(res, legal.terms(req.headers.host)));
 r.get('/api/health', (req, res) => json(res, { ok: true, app: 'documentary-studio', logged_in: loggedIn(req), commit: COMMIT, started: STARTED, piece_kb: (loadPiece(), 0) || Math.round(httpLib.PIECE.bytes / 1024) }));
@@ -574,7 +577,8 @@ async function handle(req, res) {
       const url = youtube.publicUrl(req);
       if (url !== lastUrl) { lastUrl = url; if (store.getSetting('public_url') !== url) store.setSetting('public_url', url); }
     }
-    if (pathname === '/' || pathname === '/index.html') return sendFile(req, res, path.join(STATIC, 'index.html'));
+    if (pathname === '/index.html') return sendFile(req, res, path.join(STATIC, 'index.html'));
+    if (pathname === '/' && !loggedIn(req)) return htmlPage(res, legal.home(req.headers.host)); // public home page
     if (pathname.startsWith('/static/')) {
       const f = path.resolve(STATIC, '.' + pathname.slice('/static'.length));
       if (!f.startsWith(STATIC + path.sep)) throw new HttpError(403, 'Forbidden');

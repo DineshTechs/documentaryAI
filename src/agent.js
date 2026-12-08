@@ -51,6 +51,8 @@ const TOOLS = [
     parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] } },
   { name: 'web_fetch', description: 'Read a web page as text (Wikipedia pages come back as clean text).',
     parameters: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] } },
+  { name: 'find_picture', description: 'ONE step: search Wikimedia Commons (then Openverse) for a picture of something and download the best free match into images/ (credit added automatically). Long searches are shortened automatically until something is found. Use this for most pictures instead of search + download; use commons_search only when you need to choose between several results.',
+    parameters: { type: 'object', properties: { query: { type: 'string', description: 'what the picture shows: a name, place, object, event or year (English works best)' }, save_as: { type: 'string', description: 'short file name without extension' }, tall: { type: 'boolean', description: 'prefer portrait pictures (Shorts)' } }, required: ['query'] } },
   { name: 'commons_search', description: 'Search Wikimedia Commons for freely licensed archive photos, maps, documents and paintings. Returns titles, sizes, licences, authors, dates and descriptions.',
     parameters: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'integer' } }, required: ['query'] } },
   { name: 'commons_download', description: 'Download a Wikimedia Commons file (exact title from commons_search) into images/. Only free licences are allowed. The credit is added to credits.md automatically.',
@@ -303,6 +305,51 @@ function respondApproval(pid, approved, feedback = '', alreadyLogged = false) {
   return 'resumed';
 }
 
+// Searches with many words often find nothing: try shorter versions in the same step (saves agent steps)
+function shorterQueries(q) {
+  const words = String(q).replace(/["“”]/g, '').split(/\s+/).filter(Boolean);
+  const out = [String(q).trim()];
+  const add = (x) => { x = x.trim(); if (x && !out.includes(x)) out.push(x); };
+  add(words.join(' '));
+  if (words.length > 4) add(words.slice(0, 4).join(' '));
+  if (words.length > 3) add(words.slice(0, 3).join(' '));
+  const names = words.filter((w) => /^[A-Z0-9]/.test(w)); // proper names and years carry the meaning
+  if (names.length >= 1 && names.length < words.length) add(names.slice(0, 3).join(' '));
+  if (words.length > 2) add(words.slice(0, 2).join(' '));
+  return out.slice(0, 5);
+}
+async function shorterSearch(q, fn) {
+  for (const x of shorterQueries(q)) {
+    let res = [];
+    try { res = await fn(x); } catch (_) { res = []; }
+    if (res && res.length) return { res, used: x };
+  }
+  return { res: [], used: q };
+}
+// search + pick + download in one tool call
+async function findPicture(root, query, { saveAs, tall } = {}) {
+  const have = new Set((() => { try { return fs.readdirSync(path.join(root, 'images')).map((f) => `images/${f}`); } catch (_) { return []; } })());
+  const good = (w, h) => w >= 700 && (tall ? h >= w * 0.9 : w >= h * 0.9);
+  const { res, used } = await shorterSearch(query, (q) => cached(root, 'commons_search', `${q}|20`, () => research.commonsSearch(q, 20)));
+  const cands = res.filter((x) => x.free).sort((a, b) => (good(b.width, b.height) - good(a.width, a.height)));
+  for (const c of cands.slice(0, 4)) {
+    const prev = research.alreadyDownloaded(root, c.title);
+    if (prev && have.has(prev)) continue; // already in the film: find another one
+    try {
+      const d = await research.commonsDownload(root, c.title, saveAs);
+      return `Saved ${d.file} from Wikimedia Commons: "${c.title.replace(/^File:/, '')}"${c.description ? ` (${c.description.slice(0, 120)})` : ''}${used !== query ? ` [searched "${used}"]` : ''}. Licence ${d.license}, by ${d.author}. Added to credits.md.`;
+    } catch (_) { /* next */ }
+  }
+  const o = await shorterSearch(query, (q) => cached(root, 'openverse_search', `${q}|12|${tall ? 'tall' : ''}`, () => media.openverseSearch(q, 12, tall ? 'tall' : '')));
+  for (const c of o.res.slice(0, 3)) {
+    try {
+      const d = await media.openverseDownload(root, c.id, saveAs);
+      return `Saved ${d.file} from Openverse: "${c.title}"${o.used !== query ? ` [searched "${o.used}"]` : ''}. ${d.license} by ${d.author}. Added to credits.md.`;
+    } catch (_) { /* next */ }
+  }
+  return `Nothing free found for "${query}" (also tried shorter searches). Don't keep searching for this line: use a broader picture of the same subject, a map, or a picture already in images/.`;
+}
+
 // The user confirms the picture for every line before anything is rendered (Settings: can be switched off)
 function picturesGate(p, root) {
   const sb = require('./storyboard');
@@ -522,22 +569,27 @@ async function executeTool(r, p, name, a) {
     }
     case 'web_search': return { content: await cached(root, 'web_search', a.query || '', () => research.webSearch(a.query || '')) };
     case 'web_fetch': return { content: await cached(root, 'web_fetch', a.url || '', () => research.webFetch(a.url || '')) };
+    case 'find_picture': {
+      const r2 = await findPicture(root, a.query || '', { saveAs: a.save_as, tall: a.tall || p.aspect === '9:16' });
+      return { content: r2 };
+    }
     case 'commons_search': {
-      const res = await cached(root, 'commons_search', `${a.query || ''}|${a.limit || 12}`, () => research.commonsSearch(a.query || '', a.limit || 12));
-      if (!res.length) return { content: 'No images found. Try simpler or different keywords (names, places, years).' };
-      return { content: res.map((x, i) => `${i + 1}. ${x.title}  [${x.width}x${x.height}] ${x.free ? '' : '(NOT FREE - cannot use) '}licence: ${x.license || '?'}\n   by ${x.author || '?'}${x.date ? ', ' + x.date : ''}\n   ${x.description}`).join('\n') };
+      const { res, used } = await shorterSearch(a.query || '', (q) => cached(root, 'commons_search', `${q}|${a.limit || 12}`, () => research.commonsSearch(q, a.limit || 12)));
+      if (!res.length) return { content: `No images found, even for shorter versions of "${a.query}". Search for the person, place or object alone, a map, or use a broader picture of the same subject from images/.` };
+      return { content: (used !== a.query ? `(Nothing for "${a.query}"; results for "${used}")\n` : '') + res.map((x, i) => `${i + 1}. ${x.title}  [${x.width}x${x.height}] ${x.free ? '' : '(NOT FREE - cannot use) '}licence: ${x.license || '?'}\n   by ${x.author || '?'}${x.date ? ', ' + x.date : ''}\n   ${x.description}`).join('\n') };
     }
     case 'openverse_search': {
-      const res = await cached(root, 'openverse_search', `${a.query}|${a.limit || 12}|${a.aspect || ''}`, () => media.openverseSearch(a.query || '', a.limit || 12, a.aspect || ''));
-      return { content: res.length ? JSON.stringify(res, null, 1) : 'No openly licensed images found. Try other words, or commons_search.' };
+      const { res, used } = await shorterSearch(a.query || '', (q) => cached(root, 'openverse_search', `${q}|${a.limit || 12}|${a.aspect || ''}`, () => media.openverseSearch(q, a.limit || 12, a.aspect || '')));
+      return { content: res.length ? (used !== a.query ? `(Nothing for "${a.query}"; results for "${used}")\n` : '') + JSON.stringify(res, null, 1) : 'No openly licensed images found, even for shorter searches. Use a picture you already have.' };
     }
     case 'openverse_download': {
       const d = await media.openverseDownload(root, a.id, a.save_as);
       return { content: `Saved ${d.file} (${Math.round(d.bytes / 1024)} KB). ${d.license} by ${d.author}.` };
     }
     case 'stock_video_search': {
-      const res = await cached(root, 'stock_video_search', `${a.query}|${a.orientation || ''}|${a.limit || 10}`, () => media.stockSearch(a.query || '', { orientation: a.orientation || (p.aspect === '9:16' ? 'portrait' : 'landscape'), limit: a.limit || 10 }));
-      return { content: res.length ? JSON.stringify(res, null, 1) : 'No clips found. Try simpler, more visual words.' };
+      const ori = a.orientation || (p.aspect === '9:16' ? 'portrait' : 'landscape');
+      const { res, used } = await shorterSearch(a.query || '', (q) => cached(root, 'stock_video_search', `${q}|${ori}|${a.limit || 10}`, () => media.stockSearch(q, { orientation: ori, limit: a.limit || 10 })));
+      return { content: res.length ? (used !== a.query ? `(Nothing for "${a.query}"; results for "${used}")\n` : '') + JSON.stringify(res, null, 1) : 'No clips found, even for shorter searches. Clips are optional: move on with pictures.' };
     }
     case 'stock_video_download': {
       const [prov, num] = String(a.id || '').split(':');
@@ -707,10 +759,12 @@ async function executeTool(r, p, name, a) {
         const have = count('images', /\.(jpe?g|png|webp|gif|svg)$/i) + count('videos', /\.(mp4|webm|mov)$/i) + count('uploads', /\.(jpe?g|png|webp|mp4|webm)$/i);
         const need = Math.ceil((p.duration_s || 90) / (p.aspect === '9:16' ? 4 : 8));
         const pr = store.getProject(p.id);
-        if (have < need * 0.7 && (pr.few_images_blocks || 0) < 2) {
+        const plan = pp.readPlan(root);
+        const covered = plan && !(plan.gaps || []).length;
+        if (have < need * (covered ? 0.5 : 0.7) && (pr.few_images_blocks || 0) < 2) {
           store.updateProject(p.id, { few_images_blocks: (pr.few_images_blocks || 0) + 1 });
           store.addEvent(p.id, 'system', `Only ${have} pictures for a ${fmtLen(p.duration_s || 90)} film (about ${need} needed): the agent is finding more.`);
-          return { content: `Not yet: there are only ${have} images/clips for a ${fmtLen(p.duration_s || 90)} film; it needs about ${need} (a new picture every ${p.aspect === '9:16' ? '3-5' : '6-10'} s). Go through shots.md line by line and find a picture for every line that names a person, place, object, event, number or idea: search for that specific thing (commons_search, openverse_search, stock_video_search), use maps and diagrams for ideas. Then set the stage again.` };
+          return { content: `Not yet: there are only ${have} images/clips for a ${fmtLen(p.duration_s || 90)} film; it needs about ${need} (a new picture every ${p.aspect === '9:16' ? '3-5' : '6-10'} s). Go through shots.md and add a picture for the lines that name a specific person, place, object or event and have none of their own: use find_picture (one step each), and maps/diagrams for ideas. Don't search the same thing twice; if find_picture finds nothing, move on. Then set the stage again.` };
         }
       }
       if (STAGES.includes(a.stage)) { store.updateProject(p.id, { stage: a.stage }); store.addEvent(p.id, 'stage', a.stage, { note: a.note }); }

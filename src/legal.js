@@ -39,7 +39,7 @@ a{color:#a0501f}ul{padding-left:22px}li{margin:4px 0}
 nav{font:14px system-ui,sans-serif;border-top:1px solid #ddd5c8;margin-top:44px;padding-top:16px;color:#7a7166}
 nav a{margin-right:16px}
 </style></head><body>${GTM_BODY}<main>${body}
-<nav><a href="/privacy">Privacy Policy</a><a href="/terms">Terms of Service</a>${i.url ? `<a href="${esc(i.url)}">YouTube channel</a>` : ''}</nav></main></body></html>`;
+<nav><a href="/">Home</a><a href="/privacy">Privacy Policy</a><a href="/terms">Terms of Service</a>${i.url ? `<a href="${esc(i.url)}">YouTube channel</a>` : ''}</nav></main></body></html>`;
 }
 
 function privacy(host) {
@@ -158,4 +158,78 @@ consequential losses, or for loss of data or profits, arising from use of the Se
 <p>Questions about these terms: ${contact(i)}.</p>`, i);
 }
 
-module.exports = { privacy, terms, GTM_HEAD, GTM_BODY };
+
+// Public home page: what the app is, how it uses Google/YouTube data, links to Privacy and Terms (Google's OAuth
+// verification needs a public home page on the verified domain that explains the app; the tool itself is behind a login)
+function home(host) {
+  const i = info(host);
+  const ch = store.getSetting('channel', {}) || {};
+  const about = String(ch.description || ch.about || '').trim().slice(0, 400);
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Documentary Studio · ${esc(i.name)}</title>
+<meta name="description" content="Documentary Studio is the production tool behind the ${esc(i.name)} YouTube channel: research, scripts, narration, pictures and publishing of documentary films.">
+${GTM_HEAD}
+<style>
+*{box-sizing:border-box}body{margin:0;background:#161310;color:#efe7da;font:17px/1.65 system-ui,-apple-system,'Segoe UI',sans-serif}
+a{color:#e0a447}.wrap{max-width:980px;margin:0 auto;padding:0 22px}
+header{display:flex;align-items:center;justify-content:space-between;padding:22px 0}
+.brand{display:flex;gap:12px;align-items:center;font-weight:700;letter-spacing:.2px}
+.reel{width:30px;height:30px;border-radius:50%;border:3px solid #e0a447;position:relative}.reel:after{content:"";position:absolute;inset:8px;border-radius:50%;background:#c8442f}
+.btn{display:inline-block;padding:10px 18px;border-radius:10px;border:1px solid #4a4036;color:#efe7da;text-decoration:none;font-weight:600}
+.btn.primary{background:#e0a447;border-color:#e0a447;color:#1b1611}
+.hero{padding:70px 0 50px}.hero h1{font:700 clamp(34px,5vw,56px)/1.08 Georgia,serif;margin:0 0 18px;max-width:780px}
+.hero p{font-size:19px;color:#c9bca9;max-width:680px;margin:0 0 28px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;margin:10px 0 50px}
+.card{background:#211c17;border:1px solid #382f27;border-radius:14px;padding:20px}.card h3{margin:0 0 6px;font-size:17px}.card p{margin:0;color:#b9ad9b;font-size:15.5px}
+h2{font:700 28px/1.2 Georgia,serif;margin:0 0 14px}section{padding:34px 0;border-top:1px solid #2c251f}
+ul{padding-left:22px;color:#cfc3b1}li{margin:6px 0}code{background:#211c17;padding:1px 6px;border-radius:5px;font-size:14px}
+footer{border-top:1px solid #2c251f;padding:26px 0 40px;color:#9d927f;font-size:14.5px}footer a{margin-right:18px}
+</style></head><body>${GTM_BODY}
+<div class="wrap">
+<header><div class="brand"><div class="reel"></div>Documentary Studio</div>
+<nav><a href="/privacy">Privacy</a> &nbsp; <a href="/terms">Terms</a> &nbsp; <a class="btn" href="/login" onclick="this.href='/login'+location.hash">Owner login</a></nav></header>
+
+<div class="hero">
+<h1>Documentary films for ${esc(i.name)}, made with care.</h1>
+<p>Documentary Studio is the production tool behind the ${i.url ? `<a href="${esc(i.url)}">${esc(i.name)}</a>` : esc(i.name)} YouTube channel.
+It helps the channel owner research a topic, write and fact-check a script, record narration, find freely licensed pictures and maps,
+render the film, and publish it to the owner's own YouTube channel.</p>
+${i.url ? `<a class="btn primary" href="${esc(i.url)}">Watch on YouTube</a> &nbsp; ` : ''}<a class="btn" href="/privacy">How we handle data</a>
+${about ? `<p style="margin-top:28px;font-size:16px">${esc(about)}</p>` : ''}
+</div>
+
+<div class="grid">
+<div class="card"><h3>📚 Research &amp; script</h3><p>Collects sources, plans the story and writes a narration script that explains the topic clearly, with sources credited.</p></div>
+<div class="card"><h3>🎙 Narration</h3><p>Turns the approved script into a voice-over, line by line.</p></div>
+<div class="card"><h3>🖼 Pictures &amp; maps</h3><p>Finds freely licensed photos, archive footage and maps for every line; the owner checks and approves each picture.</p></div>
+<div class="card"><h3>🎞 Film</h3><p>Renders the finished documentary with chapters, captions and music.</p></div>
+<div class="card"><h3>▶ Publish</h3><p>Uploads the approved film to the owner's own YouTube channel with its title, description, thumbnail and captions.</p></div>
+</div>
+
+<section id="google">
+<h2>How Documentary Studio uses Google and YouTube data</h2>
+<p>Only the channel owner signs in, and only to connect their own YouTube channel. The app asks Google for these permissions:</p>
+<ul>
+<li><code>youtube.upload</code>: to upload the documentaries the owner has made and approved to their own channel.</li>
+<li><code>youtube.force-ssl</code>: to set the video's details, thumbnail and captions, add it to the owner's playlists, and read the channel's own name,
+description and recent video titles so new titles and descriptions match the channel's style.</li>
+</ul>
+<p>Google user data is used only for these features. It is not sold, not used for advertising, and not shared with anyone else except as needed to provide these
+features or required by law. Our use and transfer of information received from Google APIs adheres to the
+<a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.
+The owner can disconnect YouTube in the app at any time, or remove access at <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>.
+Full details are in our <a href="/privacy">Privacy Policy</a>.</p>
+</section>
+
+<section>
+<h2>Who it is for</h2>
+<p>Documentary Studio is a private tool for the ${esc(/channel$/i.test(i.name) ? i.name : `${i.name} channel`)} and is not offered to the public. Viewers can watch our films on
+${i.url ? `<a href="${esc(i.url)}">YouTube</a>` : 'YouTube'}. Questions: ${contact(i)}.</p>
+</section>
+
+<footer>© ${new Date().getFullYear()} ${esc(i.name)} · ${esc(i.site.replace(/^https:\/\//, ''))}<br><br>
+<a href="/privacy">Privacy Policy</a><a href="/terms">Terms of Service</a>${i.url ? `<a href="${esc(i.url)}">YouTube channel</a>` : ''}<a href="/login">Owner login</a></footer>
+</div></body></html>`;
+}
+
+module.exports = { home, privacy, terms, GTM_HEAD, GTM_BODY };

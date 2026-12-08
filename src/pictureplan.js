@@ -67,8 +67,14 @@ Reply as JSON: {"subjects": [{"key": "short_id", "name": "Wright Flyer", "kind":
   subjects = subjects.map((s, i) => ({
     key: String(s.key || `s${i + 1}`).replace(/[^\w-]/g, '_').slice(0, 40), name: String(s.name).slice(0, 80), kind: s.kind || '',
     queries: s.queries.map(String).filter(Boolean).slice(0, 4), lines: (s.lines || []).filter((id) => ids.has(id)),
-    count: Math.max(1, Math.min(perSubject || 6, Math.round(+s.count || 2))), files: [],
+    count: Math.max(1, Math.min(perSubject || 8, Math.round(+s.count || 2))), files: [],
   }));
+  // aim for the whole film's picture count (a new picture every 6-10 s), so the agent doesn't hunt line by line later
+  const want = subjects.reduce((a, s) => a + s.count, 0);
+  if (want < target) {
+    const f = target / want;
+    for (const s of subjects) s.count = Math.max(s.count, Math.min(perSubject || 8, Math.round(s.count * f)));
+  }
 
   // download the pool, subject by subject (queries from specific to broad until the subject has enough)
   const old = readPlan(root);
@@ -78,7 +84,9 @@ Reply as JSON: {"subjects": [{"key": "short_id", "name": "Wright Flyer", "kind":
   for (const s of subjects) {
     const prev = old && (old.subjects || []).find((x) => x.name.toLowerCase() === s.name.toLowerCase());
     if (prev) for (const f of prev.files || []) if (fs.existsSync(path.join(root, f.file)) && s.files.length < s.count) s.files.push(f); // reuse
-    for (const q of s.queries) {
+    // the AI's queries, then shorter versions of them (long searches often find nothing on Commons)
+    const qs = [...new Set(s.queries.flatMap((q) => { const w = q.split(/\s+/); return [q, ...(w.length > 3 ? [w.slice(0, 3).join(' ')] : []), ...(w.length > 2 ? [w.slice(0, 2).join(' ')] : [])]; }))].slice(0, 7);
+    for (const q of qs) {
       if (s.files.length >= s.count) break;
       onProgress(`${s.name}: searching “${q}” (${got}/${total} pictures)`);
       let cands = [];
