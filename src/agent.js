@@ -547,7 +547,17 @@ async function executeTool(r, p, name, a) {
       if (!fs.existsSync(f)) return { content: 'File not found.' };
       const text = fs.readFileSync(f, 'utf8');
       const cnt = a.old_text ? text.split(a.old_text).length - 1 : 0;
-      if (cnt !== 1) return { content: `old_text found ${cnt} times; it must match exactly once.` };
+      if (cnt !== 1) {
+        // show the model what is really there near its text, so it can copy it exactly instead of guessing again
+        let hint = '';
+        if (!cnt && a.old_text) {
+          const key = String(a.old_text).trim().split('\n')[0].replace(/\s+/g, ' ').slice(0, 40);
+          const flat = text.replace(/\s+/g, ' ');
+          const at = Math.max(flat.indexOf(key), flat.indexOf(key.slice(0, 20)));
+          hint = at >= 0 ? ` The file near that text actually reads: «${flat.slice(Math.max(0, at - 40), at + 260)}». Copy old_text exactly from read_file (spacing too), or use write_file for big changes.` : ' That text is not in the file: read_file it first and copy old_text exactly.';
+        }
+        return { content: `old_text found ${cnt} times; it must match exactly once.${hint}` };
+      }
       const next = text.replace(a.old_text, () => a.new_text);
       if (a.path.endsWith('.json')) { try { JSON.parse(next); } catch (e) { return { content: `Not saved: the edit would make invalid JSON (${e.message}).` }; } }
       fs.writeFileSync(f, next);
@@ -876,7 +886,21 @@ async function loop(r) {
         store.addEvent(pid, 'tool', describeCall(name, a), { name });
         r.current = `${name}: ${describeCall(name, a).slice(0, 120)}`;
         let out;
-        try { out = await executeTool(r, p, name, a); } catch (e) { out = { content: `ERROR: ${e.message}` }; }
+        // the same call again and again (seen with some free models): don't run it, tell the model; pause if it goes on
+        const sig = `${name}|${JSON.stringify(a)}`;
+        r.recent = [...(r.recent || []), sig].slice(-8);
+        const repeats = r.recent.filter((x) => x === sig).length;
+        if (repeats >= 3 && !['check_film', 'list_files', 'read_file', 'render_contact_sheet', 'tts_generate'].includes(name)) {
+          out = { content: `NOT RUN: you already did exactly this ${repeats - 1} times and it changed nothing. Stop repeating it. Read the file you are changing (read_file), then make ONE different change, or move on to the next step of the workflow.` };
+          if (repeats >= 5) {
+            store.addMessage(pid, { role: 'tool', tool_call_id: tc.id, name, content: out.content });
+            store.updateProject(pid, { status: 'idle' });
+            store.addEvent(pid, 'error', `The agent kept repeating the same step (${name}), so it was paused to save time and AI credits. Press Resume, or send it an instruction. If it happens again, choose a stronger AI model in Settings → AI.`, { fatal: true });
+            return;
+          }
+        } else {
+          try { out = await executeTool(r, p, name, a); } catch (e) { out = { content: `ERROR: ${e.message}` }; }
+        }
         r.current = null;
         const msg = { role: 'tool', tool_call_id: tc.id, name, content: clip(out.content) };
         if (out.image) msg.image = out.image;
