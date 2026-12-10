@@ -175,10 +175,11 @@ r.post('/api/settings/test-llm', async (req, res) => {
   json(res, { ok: true, reply: await llm.test(b.provider, b.model) });
 });
 r.post('/api/settings/test-tts', async (req, res) => {
-  const prov = (tts.settings().provider) || 'none';
+  const b = await jsonBody(req).catch(() => ({}));
+  const prov = (b && tts.API_PROVIDERS.includes(b.provider) ? b.provider : tts.settings().provider) || 'none';
   if (tts.UPLOAD_PROVIDERS.has(prov)) throw new HttpError(400, 'With this option you upload your own voice-over MP3 to each film, so there is nothing to test here.');
   const out = path.join(config.DATA_DIR, '_tts_test.mp3');
-  const t = await tts.synthesize('This is a test of the narration voice for your documentary.', out);
+  const t = await tts.synthesize(/hindi/i.test((store.getSetting('channel', {}) || {}).language || '') ? 'यह आपकी डॉक्यूमेंट्री की आवाज़ का परीक्षण है।' : 'This is a test of the narration voice for your documentary.', out, null, prov);
   if (!t.ok) throw new HttpError(400, t.note);
   sendFile(req, res, out);
 });
@@ -187,7 +188,7 @@ r.get('/api/tts/aiawaaz/:what', async (req, res, { what }) => {
   json(res, { text: await tts.aiawaazInfo(what) });
 });
 r.get('/api/tts/voices/:provider', async (req, res, { provider }) => {
-  if (!['openai', 'elevenlabs', 'aiawaaz'].includes(provider)) throw new HttpError(404, 'Not found');
+  if (!['openai', 'elevenlabs', 'aiawaaz', 'edge'].includes(provider)) throw new HttpError(404, 'Not found');
   try {
     let voices = await tts.listVoices(provider, /fresh=1/.test(req.url));
     let plan = null;

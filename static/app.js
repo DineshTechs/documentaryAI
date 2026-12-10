@@ -1262,11 +1262,11 @@ async function viewSettings(section = "overview") {
   const aiReady = aiUsable.length > 0;
   const vp = tts.provider || "none";
   const voiceReady = vp === "manual" || (vp === "openai" && (has(tts.openai_key) || has((prov.openai || {}).api_key))) ||
-    (vp === "elevenlabs" && has(tts.elevenlabs_key) && has(tts.elevenlabs_voice)) || (vp === "aiawaaz" && has(tts.aiawaaz_key));
+    (vp === "elevenlabs" && has(tts.elevenlabs_key) && has(tts.elevenlabs_voice)) || (vp === "aiawaaz" && has(tts.aiawaaz_key)) || vp === "edge";
   const status = {
     channel: has(ch.name) ? ["ok", ch.name] : ["todo", "Add your channel name and style"],
     ai: aiReady ? ["ok", aiUsable.map((k) => META.providers[k].label).join(" → ") + (aiUsable.length > 1 ? " (auto-switch)" : "")] : ["need", "Required: add a key, choose a model and tick the provider in the priority list"],
-    voice: voiceReady ? ["ok", META.tts_providers[vp].split(" (")[0]] : vp === "none" ? ["todo", "No voice: films are silent (fine for testing)"] : ["need", "Voice chosen but key/voice missing"],
+    voice: voiceReady ? ["ok", META.tts_providers[vp].split(" (")[0] + ((tts.backups || []).filter((x) => x !== vp).length ? ` → ${(tts.backups || []).filter((x) => x !== vp).map((x) => (META.tts_providers[x] || x).split(" (")[0]).join(" → ")}` : "")] : vp === "none" ? ["todo", "No voice: films are silent (fine for testing)"] : ["need", "Voice chosen but key/voice missing"],
     youtube: ytStatus.connected ? ["ok", `Connected: ${ytStatus.channel || "your channel"}`] : ["todo", "Not connected (needed only for auto-upload)"],
     telegram: tg.enabled && has(tg.bot_token) ? ["ok", "Enabled"] : ["todo", "Optional: control from your phone"],
     research: ["ok", `${has(se.brave_key) ? "Brave Search" : "Wikipedia"} · video: Commons, Internet Archive, NASA${has(se.pexels_key) ? " + Pexels" : ""}${has(se.pixabay_key) ? " + Pixabay" : ""}`],
@@ -1340,6 +1340,7 @@ async function viewSettings(section = "overview") {
         ${voiceTile("aiawaaz", "AI Awaaz", "Indian voices · Hindi + 20 languages")}
         ${voiceTile("elevenlabs", "ElevenLabs", "Very natural English voices")}
         ${voiceTile("openai", "OpenAI TTS", "Good voices with style direction")}
+        ${voiceTile("edge", "Microsoft Edge", "Free · no key · Hindi & English")}
         ${voiceTile("manual", "Upload", "Any app or your own recording")}
         ${voiceTile("none", "None", "Silent drafts for testing")}
       </div>
@@ -1364,9 +1365,26 @@ async function viewSettings(section = "overview") {
         <div class="row">${field("t-okey", "API key", tts.openai_key, { type: "password", hint: "Leave blank to use the OpenAI key from AI models." })}${combo("t-ovoice", "Voice", tts.openai_voice || "onyx")}</div>
         <div class="row">${combo("t-omodel", "Model", tts.openai_model || "gpt-4o-mini-tts")}${field("t-oinst", "Voice direction (optional)", tts.openai_instructions, { ph: "Deep, measured documentary narrator. Slow, with suspense." })}</div>
       </div>
+      <div class="vopt" data-v="edge">
+        <p class="hint">Microsoft's neural voices, the ones the Edge browser reads aloud with. Free and no key needed. It is an unofficial service, so it works best as a backup voice.</p>
+        <div class="row">${combo("t-edvoice", "Voice", tts.edge_voice || "", { load: true, ph: "e.g. hi-IN-MadhurNeural" })}${field("t-edrate", "Speed (optional)", tts.edge_rate || "", { ph: "+0%  (e.g. -5% slower, +10% faster)" })}</div>
+      </div>
       <div class="vopt" data-v="manual"><p class="hint">For each film the agent writes <code>voiceover_script.txt</code>. Record or generate one MP3 of the whole script, upload it on the film's Files tab (or send it to the Telegram bot), and the agent splits it into lines at the pauses.</p></div>
       <div class="vopt" data-v="none"><p class="hint">Films render silent with captions and estimated timing. Good for trying the app; choose a voice before making real videos.</p></div>
       <div class="btnrow" id="t-testrow"><button class="sm" id="t-test">▶ Test voice</button><audio id="t-audio" controls style="display:none;height:32px"></audio></div>
+      <div class="backups" id="t-backups">
+        <h3>Backup voices</h3>
+        <p class="hint">If the main voice fails (out of credit, plan, key or service problems), the next ticked voice is used, in this order. Use ↑ ↓ to change the order. Each backup's settings appear above once ticked.</p>
+        <div id="t-blist">${(() => {
+          const all = ["aiawaaz", "elevenlabs", "openai", "edge"], saved = (tts.backups || []).filter((x) => all.includes(x));
+          const order = [...saved, ...all.filter((x) => !saved.includes(x))];
+          const names = { aiawaaz: "AI Awaaz", elevenlabs: "ElevenLabs", openai: "OpenAI TTS", edge: "Microsoft Edge (free)" };
+          return order.map((k) => `<div class="brow" data-b="${k}"><label class="check"><input type="checkbox" data-bk="${k}" ${saved.includes(k) ? "checked" : ""}> ${names[k]}</label><span class="bst"></span><span class="grow"></span><button class="sm ghost" data-bup="${k}" title="Earlier">↑</button><button class="sm ghost" data-bdn="${k}" title="Later">↓</button><button class="sm ghost" data-btest="${k}">▶ Test</button></div>`).join("");
+        })()}</div>
+        <label for="t-bmode">When a backup is used</label>
+        <select id="t-bmode"><option value="film" ${tts.fallback_mode !== "line" ? "selected" : ""}>Re-voice the whole film with the backup voice (one narrator throughout, recommended)</option><option value="line" ${tts.fallback_mode === "line" ? "selected" : ""}>Use the backup only for the lines that failed (voices may mix)</option></select>
+        <audio id="t-baudio" controls style="display:none;height:32px;margin-top:8px"></audio>
+      </div>
     </section>
 
     <section class="spane" data-pane="youtube">
@@ -1436,7 +1454,20 @@ async function viewSettings(section = "overview") {
     $$(".tile").forEach((t) => t.classList.toggle("on", t.querySelector("input").value === v));
     $$(".vopt").forEach((o) => (o.style.display = o.dataset.v === v ? "" : "none"));
     $("#t-testrow").style.display = ["manual", "none"].includes(v) ? "none" : "";
+    // backups: only with an API voice as the main one; the main voice is not its own backup
+    const api = ["aiawaaz", "elevenlabs", "openai", "edge"].includes(v);
+    $("#t-backups").style.display = api ? "" : "none";
+    $$("#t-blist .brow").forEach((r2) => { r2.style.display = r2.dataset.b === v ? "none" : ""; });
+    const ticked = $$("#t-blist [data-bk]").filter((c) => c.checked && c.dataset.bk !== v).map((c) => c.dataset.bk);
+    $$(".vopt").forEach((o) => { if (api && ticked.includes(o.dataset.v)) { o.style.display = ""; o.classList.add("asbackup"); o.dataset.name = `${ticked.indexOf(o.dataset.v) + 1}: ${(META.tts_providers[o.dataset.v] || o.dataset.v).split(" (")[0]}`; } else o.classList.remove("asbackup"); });
+    const ready = { aiawaaz: () => $("#t-akey").value.trim(), elevenlabs: () => $("#t-ekey").value.trim() && $("#t-evoice").value.trim(), openai: () => $("#t-okey").value.trim() || !!(((s.providers || {}).openai || {}).api_key), edge: () => true };
+    $$("#t-blist .brow").forEach((r2) => { const k = r2.dataset.b, c = r2.querySelector("[data-bk]"); r2.querySelector(".bst").innerHTML = !c.checked ? "" : ready[k]() ? '<span class="ok">ready</span>' : '<span class="warn">needs its key/voice above</span>'; });
   };
+  $$("#t-blist [data-bk]").forEach((c) => (c.onchange = showVoice));
+  const moveB = (k, d) => { const row = $(`#t-blist [data-b="${k}"]`), sib = d < 0 ? row.previousElementSibling : row.nextElementSibling; if (!sib) return; d < 0 ? sib.before(row) : sib.after(row); };
+  $$("#t-blist [data-bup]").forEach((b) => (b.onclick = () => moveB(b.dataset.bup, -1)));
+  $$("#t-blist [data-bdn]").forEach((b) => (b.onclick = () => moveB(b.dataset.bdn, 1)));
+  $$("#t-blist [data-btest]").forEach((b) => (b.onclick = (e) => act(e.target, async () => { await saveAll(); const blob = await api("/api/settings/test-tts", { method: "POST", body: { provider: b.dataset.btest } }); const a = $("#t-baudio"); a.src = URL.createObjectURL(blob); a.style.display = ""; a.play(); })));
   $$('input[name="t-prov"]').forEach((r) => (r.onchange = showVoice));
   showVoice();
   // ---- dropdowns
@@ -1480,7 +1511,7 @@ async function viewSettings(section = "overview") {
   }
   const pollCheck = () => { clearTimeout(AV.poll); AV.poll = setTimeout(async () => { if (!$("#t-aplan")) return; try { const ck = await api("/api/tts/voices/aiawaaz/check"); if (ck.running) { AV.data.check = ck; drawAplan(); } else loadCombo("t-avoice", loaders, false); } catch (_) {} }, 5000); };
   $("#t-avoice").addEventListener("input", () => drawAplan());
-  const loaders = { "t-avoice": awaazVoices, "t-evoice": voices("elevenlabs"), "t-ovoice": voices("openai")};
+  const loaders = { "t-avoice": awaazVoices, "t-evoice": voices("elevenlabs"), "t-ovoice": voices("openai"), "t-edvoice": voices("edge")};
   Object.keys(META.providers).forEach((k) => { loaders[`p-${k}-model`] = models(k); loaders[`p-${k}-backup`] = models(k); });
   wireCombos($("#body"), loaders);
   const keySaved = (k) => has((prov[k] || {}).api_key) || !!(META.providers[k] || {}).no_key;
@@ -1547,7 +1578,9 @@ async function viewSettings(section = "overview") {
       tts: { provider: ($('input[name="t-prov"]:checked') || {}).value || "none", openai_key: $("#t-okey").value, openai_voice: $("#t-ovoice").value, openai_model: $("#t-omodel").value, openai_instructions: $("#t-oinst").value,
         elevenlabs_key: $("#t-ekey").value, elevenlabs_voice: $("#t-evoice").value, elevenlabs_model: $("#t-emodel").value,
         aiawaaz_relay_url: $("#t-arelay").value.trim(), aiawaaz_relay_key: $("#t-arkey").value.trim(),
-        aiawaaz_key: $("#t-akey").value.trim(), aiawaaz_voice: $("#t-avoice").value.trim(), aiawaaz_options: $("#t-aopts").value.trim(), aiawaaz_enhance: $("#t-aenh").checked },
+        aiawaaz_key: $("#t-akey").value.trim(), aiawaaz_voice: $("#t-avoice").value.trim(), aiawaaz_options: $("#t-aopts").value.trim(), aiawaaz_enhance: $("#t-aenh").checked,
+        edge_voice: $("#t-edvoice").value.trim(), edge_rate: $("#t-edrate").value.trim(),
+        backups: $$("#t-blist [data-bk]").filter((c) => c.checked).map((c) => c.dataset.bk), fallback_mode: $("#t-bmode").value },
       telegram: { bot_token: $("#tg-token").value.trim(), enabled: $("#tg-on").checked, timezone: $("#tg-tz").value.trim() || "UTC", notify: $("#tg-notify").value },
       search: { brave_key: $("#s-brave").value, pexels_key: $("#s-pexels").value.trim(), pixabay_key: $("#s-pixabay").value.trim() }, youtube: { client_id: $("#y-id").value.trim(), client_secret: $("#y-secret").value.trim() } };
   };

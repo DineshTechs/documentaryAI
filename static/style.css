@@ -384,3 +384,11 @@ label.follow input { margin: 0; }
 .aplan .warn { color: #f2c66d; margin-top: 4px; }
 .aplan .btnrow { margin-top: 6px; align-items: center; }
 .vcheck { margin-top: 8px; font-size: 12.5px; } .vcheck .warn { color: #f2c66d; }
+.backups { margin-top: 18px; padding: 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel2); }
+.backups h3 { margin: 0 0 4px; }
+.brow { display: flex; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.brow:last-child { border-bottom: 0; }
+.brow .grow { flex: 1; }
+.brow .bst .ok { color: var(--green); font-size: 12.5px; } .brow .bst .warn { color: #f2c66d; font-size: 12.5px; }
+.vopt.asbackup { border-left: 3px solid var(--dim); padding-left: 10px; }
+.vopt.asbackup::before { content: "Backup voice " attr(data-name); display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }

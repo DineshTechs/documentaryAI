@@ -10,6 +10,7 @@ const TTS_PROVIDERS = {
   openai: 'OpenAI TTS',
   elevenlabs: 'ElevenLabs',
   aiawaaz: 'AI Awaaz (aiawaaz.io, Indian voices, Hindi + 20 languages)',
+  edge: 'Microsoft Edge voices (free, no key; Hindi, English and Indian languages)',
   manual: 'Upload: any other voice app or your own recording (you upload the MP3)',
   none: 'None (silent drafts, timing estimated from the text)',
 };
@@ -455,6 +456,7 @@ async function listVoices(provider, fresh = false) {
   const hit = voiceCache.get(ck);
   if (!fresh && hit && Date.now() - hit.t < 10 * 60 * 1000) return hit.v;
   let voices;
+  if (provider === 'edge') return require('./edgetts').VOICES.map(([id, name]) => ({ id, name: name.split(' · ')[0], info: name.split(' · ').slice(1).join(' · ') }));
   if (provider === 'openai') voices = OPENAI_VOICES;
   else if (provider === 'elevenlabs') {
     if (!key) throw new Error('Add your ElevenLabs API key first, then load the voices.');
@@ -505,6 +507,10 @@ async function synthesize(text, outPath, voice = null, provider = null) {
     buf = Buffer.from(await r.arrayBuffer());
   } else if (provider === 'aiawaaz') {
     buf = await aiawaazSpeech(text, voice);
+  } else if (provider === 'edge') {
+    const edge = require('./edgetts');
+    const ch = store.getSetting('channel', {}) || {};
+    buf = await edge.speak(text, { voice: voice || s.edge_voice || edge.defaultVoice(ch.language), rate: s.edge_rate || '+0%' });
   } else throw new Error(`Unknown TTS provider ${provider}`);
   if (path.extname(outPath).toLowerCase() === '.mp3') fs.writeFileSync(outPath, buf);
   else {
@@ -516,6 +522,29 @@ async function synthesize(text, outPath, voice = null, provider = null) {
   return { ok: true, seconds: +(await ff.duration(outPath)).toFixed(2) };
 }
 
+// ---------------------------------------------------------------- several voices in priority order
+const API_PROVIDERS = ['aiawaaz', 'elevenlabs', 'openai', 'edge'];
+function ready(provider, s = settings()) {
+  if (provider === 'aiawaaz') return !!s.aiawaaz_key;
+  if (provider === 'elevenlabs') return !!(s.elevenlabs_key && s.elevenlabs_voice);
+  if (provider === 'openai') return !!(s.openai_key || ((store.getSetting('providers', {}) || {}).openai || {}).api_key);
+  if (provider === 'edge') return true;
+  return false;
+}
+// main voice first, then the backups the user ticked (in their order), skipping any that aren't set up
+function chain(s = settings()) {
+  const main = s.provider || 'none';
+  if (!API_PROVIDERS.includes(main)) return [main];
+  const list = [main, ...(Array.isArray(s.backups) ? s.backups : [])].filter((x, i, a) => API_PROVIDERS.includes(x) && a.indexOf(x) === i);
+  return list.filter((x, i) => i === 0 || ready(x, s));
+}
+const voiceOf = (provider, s = settings()) => {
+  if (provider === 'edge') return s.edge_voice || require('./edgetts').defaultVoice((store.getSetting('channel', {}) || {}).language);
+  return s[`${provider}_voice`] || '';
+};
+// errors that won't go away by waiting (account, key, plan, voice) -> switch to the next voice straight away
+const HARD_ERR = /voice reference|voice.*(invalid|not found)|unknown voice|not included in your plan|subscription includes|401|403|api key|unauthori|forbidden|credit|balance|insufficient|quota|402|payment|needs an? .*key/i;
+
 function uploadNote(provider) {
   const app = 'their voice app (or record it themselves)';
   return `The narration voice is made outside the app with ${app}. Do this instead of tts_generate:\n` +
@@ -525,5 +554,5 @@ function uploadNote(provider) {
 }
 
 module.exports = {
-  _awaazPaced: (...a) => awaazPaced(...a), TTS_PROVIDERS, UPLOAD_PROVIDERS, synthesize, settings, uploadNote, aiawaazInfo, listVoices, parseVoiceList, OPENAI_VOICES, argNames, audioUrl, AIAWAAZ_URL,
+  _awaazPaced: (...a) => awaazPaced(...a), TTS_PROVIDERS, API_PROVIDERS, ready, chain, voiceOf, HARD_ERR, UPLOAD_PROVIDERS, synthesize, settings, uploadNote, aiawaazInfo, listVoices, parseVoiceList, OPENAI_VOICES, argNames, audioUrl, AIAWAAZ_URL,
   markAccess, awaazPlan, planVersions, versionsFrom, checkVoices, checkJob, accessOf, PLAN_ERR, learnVoice };

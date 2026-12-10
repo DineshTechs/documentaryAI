@@ -621,56 +621,99 @@ async function executeTool(r, p, name, a) {
       const lines = (film.narration || []).filter((l) => !a.ids || !a.ids.length || a.ids.includes(l.id));
       if (!lines.length) return { content: 'No matching narration lines in film.json.' };
       const t = tts.settings();
-      const voiceKey = `${t.provider}:${t[`${t.provider}_voice`] || ''}`;
+      // voices in priority order: the main one, then the backups ticked in Settings (only those that are set up)
+      const order = tts.chain(t);
+      const mode = t.fallback_mode === 'line' ? 'line' : 'film';
+      const keyOf = (prov) => `${prov}:${tts.voiceOf(prov, t)}`;
+      const prj0 = store.getProject(p.id);
+      // a film keeps the voice it switched to (one narrator throughout), until the main voice in Settings changes
+      let active = order[0];
+      if (prj0.tts_active && prj0.tts_active.main === keyOf(order[0]) && order.includes(prj0.tts_active.provider)) active = prj0.tts_active.provider;
       const metaFile = path.join(projectRoot(p), 'audio', '.tts.json'); // app-owned, not written by the model
       let meta = {}; try { meta = JSON.parse(fs.readFileSync(metaFile, 'utf8')); } catch (_) {}
-      const sig = (l) => require('crypto').createHash('sha1').update(`${voiceKey}\n${l.text}`).digest('hex').slice(0, 16);
+      const sig = (l, prov) => require('crypto').createHash('sha1').update(`${keyOf(prov)}\n${l.text}`).digest('hex').slice(0, 16);
+      const okSigs = (l) => (mode === 'film' ? [active] : order).map((prov) => sig(l, prov));
       const out = [];
-      for (const l of lines) {
+      const words = (l) => (String(l.text || '').match(/[\p{L}\p{M}\p{N}]+/gu) || []).length;
+      const cutOff = async (file, l) => { try { const d = await ff.duration(file); return words(l) >= 6 && (d <= 0.3 || words(l) / d > 6); } catch (_) { return true; } };
+      const name = (prov) => (tts.TTS_PROVIDERS[prov] || prov).split(' (')[0];
+      // one voice, with one more try after a pause for errors that may pass
+      const tryVoice = async (prov, l, f) => {
+        let res;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try { res = await tts.synthesize(l.text, f, null, prov); } catch (e) { res = { ok: false, note: e.message }; }
+          if (res.ok && await cutOff(f, l)) res = { ok: false, note: `the audio came back cut off (${res.seconds} s for ${words(l)} words)` };
+          if (res.ok || tts.HARD_ERR.test(res.note || '')) break;
+          await new Promise((s2) => setTimeout(s2, 8000));
+        }
+        return res;
+      };
+      let lastErr = '', switched = false;
+      const dead = new Set(); // voices that failed for good in this run (credit, key, plan): don't ask them again
+      for (let i = 0; i < lines.length; i++) {
+        const l = lines[i];
         if (r.cancelled) break;
         const rel = l.audio || `audio/${l.id}.mp3`;
         const f = safePath(p, rel, true);
         // Reuse the audio unless the line's text or the voice changed since it was made (or force without a record),
         // or the file looks cut off (far too short for its words)
-        const words = (String(l.text || '').match(/[\p{L}\p{M}\p{N}]+/gu) || []).length;
-        const cutOff = async (file) => { try { const d = await ff.duration(file); return words >= 6 && (d <= 0.3 || words / d > 6); } catch (_) { return true; } };
-        const same = meta[l.id] ? meta[l.id] === sig(l) : !a.force;
-        if (fs.existsSync(f) && same && !(await cutOff(f))) {
+        const same = meta[l.id] ? okSigs(l).includes(meta[l.id]) : !a.force;
+        if (fs.existsSync(f) && same && !(await cutOff(f, l))) {
           out.push(`${l.id}: kept (${(await ff.duration(f)).toFixed(2)} s, unchanged)`); continue;
         }
         r.current = `voice ${l.id}`;
-        let res;
-        // one more try after a pause if it fails or comes back cut off
-        for (let attempt = 0; attempt < 2; attempt++) {
-          try { res = await tts.synthesize(l.text, f, null); } catch (e) { res = { ok: false, note: e.message }; }
-          if (res.ok && await cutOff(f)) res = { ok: false, note: `the audio came back cut off (${res.seconds} s for ${words} words)` };
-          if (res.ok || /voice reference|voice.*(invalid|not found)|unknown voice|not included in your plan|subscription includes|401|403|api key|unauthori|forbidden|credit|balance|insufficient|402|payment/i.test(res.note || '')) break;
-          await new Promise((s2) => setTimeout(s2, 8000));
+        let res = dead.has(active) ? { ok: false, note: `${name(active)} failed earlier in this run (out of credit, key or plan)` } : await tryVoice(active, l, f), used = active;
+        if (!res.ok && tts.HARD_ERR.test(res.note || '')) dead.add(active);
+        if (!res.ok && order.length > 1) {
+          // the next voices in priority order
+          const errMain = res.note;
+          for (const prov of order.filter((x) => x !== active && !dead.has(x))) {
+            r.current = `voice ${l.id} (${name(prov)})`;
+            const r2 = await tryVoice(prov, l, f);
+            if (r2.ok) {
+              res = r2; used = prov;
+              if (mode === 'film') {
+                store.addEvent(p.id, 'system', `🎙 ${name(active)} failed (${String(errMain || '').slice(0, 160)}). Switched the narration to ${name(prov)} for the whole film, so it keeps one voice; the lines made earlier are re-voiced.`);
+                active = prov; switched = true;
+                store.updateProject(p.id, { tts_active: { provider: prov, main: keyOf(order[0]), at: Date.now() } });
+              } else {
+                store.addEvent(p.id, 'system', `🎙 ${l.id}: ${name(active)} failed (${String(errMain || '').slice(0, 120)}); used ${name(prov)} for this line.`, { minor: true });
+              }
+              break;
+            }
+            if (tts.HARD_ERR.test(r2.note || '')) dead.add(prov);
+            res = { ...res, note: `${res.note}\n${name(prov)}: ${r2.note}` };
+          }
         }
-        if (!res.ok && !/voice reference|voice.*(invalid|not found)|unknown voice|not included in your plan|subscription includes|401|403|api key|unauthori|forbidden|credit|balance|insufficient|402|payment/i.test(res.note || '')) {
-          // a one-off failure: note it and carry on with the other lines (never leave the rest of the film silent)
-          store.addEvent(p.id, 'error', `Voice for ${l.id} failed: ${String(res.note || '').slice(0, 300)}`, { minor: true }); // the agent carries on
-          (r.voiceFailed = r.voiceFailed || []).push(l.id);
-          out.push(`${l.id}: FAILED (${String(res.note || '').slice(0, 120)})`);
+        if (res.ok) {
+          meta[l.id] = sig(l, used);
+          try { fs.mkdirSync(path.dirname(metaFile), { recursive: true }); fs.writeFileSync(metaFile, JSON.stringify(meta, null, 1)); } catch (_) {}
+          out.push(`${l.id}: ${res.seconds} s${used !== order[0] ? ` (${name(used)})` : ''}`);
+          r.log(`voice ${l.id}: ${res.seconds} s`);
+          if (switched && mode === 'film') { switched = false; i = -1; out.length = 0; } // go round again: the earlier lines now get the same voice
           continue;
         }
-        if (!res.ok) {
-          const err = String(res.note || 'unknown error');
-          store.addEvent(p.id, 'error', `Voice for ${l.id} failed: ${err.slice(0, 400)}`, { minor: true }); // the agent reports it
+        lastErr = String(res.note || 'unknown error');
+        if (!tts.HARD_ERR.test(lastErr)) {
+          // a one-off failure: note it and carry on with the other lines (never leave the rest of the film silent)
+          store.addEvent(p.id, 'error', `Voice for ${l.id} failed: ${lastErr.slice(0, 300)}`, { minor: true }); // the agent carries on
+          (r.voiceFailed = r.voiceFailed || []).push(l.id);
+          out.push(`${l.id}: FAILED (${lastErr.slice(0, 120)})`);
+          continue;
+        }
+        {
+          const err = lastErr;
+          store.addEvent(p.id, 'error', `Voice for ${l.id} failed${order.length > 1 ? ` with every voice (${order.map(name).join(', ')})` : ''}: ${err.slice(0, 400)}`, { minor: true }); // the agent reports it
           const kind = /not included in your plan|subscription includes/i.test(err) ? 'the voice chosen in Settings is not part of the user\'s AI Awaaz plan: they must pick another voice in Settings → Narration voice (the list there shows only voices their plan includes), then resume'
             : /voice reference|voice.*(invalid|not found)|unknown voice/i.test(err) ? 'the voice chosen in Settings is not accepted'
             : /credit|quota|balance|insufficient|limit|402|payment/i.test(err) ? 'the voice account is out of credit or hit a limit'
             : /401|403|api key|unauthori|forbidden/i.test(err) ? 'the voice API key is missing or wrong'
             : 'the voice service returned an error';
           return { content: `${out.length ? `Done before the failure:\n${out.join('\n')}\n\n` : ''}Voice generation failed on ${l.id}: ${err}\n\n` +
-            `Most likely: ${kind}. Tell the user this exact error in English (quote it) and what it likely means. ` +
+            `Most likely: ${kind}.${order.length < 2 ? ' No backup voice is set up: the user can tick backup voices in Settings → Narration voice (Microsoft Edge voices are free).' : ''} Tell the user this exact error in English (quote it) and what it likely means. ` +
             `Do not ask them to re-select or re-test the voice unless the error is about the voice itself, and do not retry more than once. ` +
             `You can keep working on scenes with estimated timing meanwhile.` };
         }
-        meta[l.id] = sig(l);
-        try { fs.mkdirSync(path.dirname(metaFile), { recursive: true }); fs.writeFileSync(metaFile, JSON.stringify(meta, null, 1)); } catch (_) {}
-        out.push(`${l.id}: ${res.seconds} s`);
-        r.log(`voice ${l.id}: ${res.seconds} s`);
       }
       const failed = out.filter((x) => /: FAILED/.test(x)).map((x) => x.split(':')[0]);
       if (failed.length) out.push(`\n${failed.length} line(s) have no audio yet: ${failed.join(', ')}. Call tts_generate with "ids": ${JSON.stringify(failed)} again in a minute. The final render is refused while any line is silent.`);
