@@ -305,6 +305,9 @@ function respondApproval(pid, approved, feedback = '', alreadyLogged = false) {
   return 'resumed';
 }
 
+const PICTURE_TOOLS = new Set(['find_picture', 'commons_search', 'commons_download', 'openverse_search', 'openverse_download', 'stock_video_search', 'stock_video_download']);
+const PICTURE_BUDGET = 30; // per run, once the scenes are being built
+
 // Searches with many words often find nothing: try shorter versions in the same step (saves agent steps)
 function shorterQueries(q) {
   const words = String(q).replace(/["“”]/g, '').split(/\s+/).filter(Boolean);
@@ -754,7 +757,12 @@ async function executeTool(r, p, name, a) {
     case 'review_visuals': {
       const res = await require('./visuals').review(root, p.id);
       store.updateProject(p.id, { visuals_reviewed_at: Date.now(), visuals_weak: res.weak.length });
-      return { content: `${res.report}${res.weak.length ? '\nFix these: search for the suggested picture (commons_search / openverse_search / stock_video_search), download it, and show it on that line ("enter": {"at": "<line id>"}). For ideas and processes use a map or diagram. Then run review_visuals again.' : '\nAll lines are illustrated well.'}` };
+      const again = (store.getProject(p.id).visuals_runs || 0);
+      store.updateProject(p.id, { visuals_runs: again + 1 });
+      return { content: `${res.report}${res.weak.length ? (again
+        ? '\nGood enough for now: do NOT search more pictures. Go on to render_draft; the user checks and replaces pictures in the Pictures tab.'
+        : '\nFix the clearly wrong lines once: find_picture for the suggested search (one step each) and show it on that line ("enter": {"at": "<line id>"}); maps or diagrams for ideas. Skip lines where nothing is found. Then go on to render_draft (no need to run review_visuals again).')
+        : '\nAll lines are illustrated well.'}` };
     }
     case 'check_film': {
       const res = await render(r, p, 'inspect', {}, 'check');
@@ -770,13 +778,13 @@ async function executeTool(r, p, name, a) {
       let fm = 0; try { fm = fs.statSync(path.join(root, 'film.json')).mtimeMs; } catch (_) { /* */ }
       const pr = store.getProject(p.id);
       // too few different pictures for the length: say so once per version of film.json
-      if (pr.variety_nag !== fm) {
+      if (!pr.variety_nag) {
         const tl = await require('./renderer/timeline').buildTimeline(root).catch(() => null);
         const ws = tl ? tl.warnings.filter((x) => /^(Visual variety|No picture on screen|Same picture)/.test(x)) : [];
-        if (ws.length) { store.updateProject(p.id, { variety_nag: fm }); return { content: `Before the draft, fix the pictures:\n- ${ws.join('\n- ')}\n(Call render_draft again to skip.)` }; }
+        if (ws.length) { store.updateProject(p.id, { variety_nag: fm || 1 }); return { content: `Before the draft, fix the pictures:\n- ${ws.join('\n- ')}\n(Call render_draft again to skip.)` }; }
       }
       if (!pr.visuals_reviewed_at || pr.visuals_reviewed_at < fm) {
-        if (pr.visuals_nag !== fm) { store.updateProject(p.id, { visuals_nag: fm }); return { content: 'Before the draft: run review_visuals to check that each line shows what it talks about, and fix the weak lines. (Call render_draft again to skip.)' }; }
+        if (!pr.visuals_nag) { store.updateProject(p.id, { visuals_nag: fm || 1 }); return { content: 'Before the draft: run review_visuals to check that each line shows what it talks about, and fix the weak lines. (Call render_draft again to skip.)' }; }
       }
       { const stop = picturesGate(p, root); if (stop) return stop; }
       { const stop = await ensureAudio(r, p, root); if (stop) return stop; }
@@ -941,6 +949,9 @@ async function loop(r) {
             store.addEvent(pid, 'error', `The agent kept repeating the same step (${name}), so it was paused to save time and AI credits. Press Resume, or send it an instruction. If it happens again, choose a stronger AI model in Settings → AI.`, { fatal: true });
             return;
           }
+        } else if (PICTURE_TOOLS.has(name) && ['scene', 'review', 'render'].includes(store.getProject(pid).stage) && (r.lateSearches = (r.lateSearches || 0) + 1) > PICTURE_BUDGET) {
+          out = { content: `NOT RUN: the picture budget for this stage is used up (${PICTURE_BUDGET} searches/downloads). Use the pictures already in images/ and go on with the workflow; the user checks and replaces pictures in the Pictures tab.` };
+          if (r.lateSearches === PICTURE_BUDGET + 1) store.addEvent(pid, 'system', `Picture searching stopped for this run after ${PICTURE_BUDGET} searches in the ${store.getProject(pid).stage} stage, to save time. You can replace any picture in the Pictures tab.`, { minor: true });
         } else {
           try { out = await executeTool(r, p, name, a); } catch (e) { out = { content: `ERROR: ${e.message}` }; }
         }

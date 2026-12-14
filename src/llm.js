@@ -77,6 +77,8 @@ function coolDown(name, msg) {
   if (/HTTP 429|rate.?limit|too many requests|RESOURCE_EXHAUSTED/i.test(msg)) mins = 10;
   if (/quota|insufficient|credit|billing|exceeded your current|per day|daily|HTTP 402/i.test(msg)) mins = 60;
   if (/HTTP 401|HTTP 403|invalid.*key|API key missing|unauthori[sz]ed/i.test(msg)) mins = 30;
+  // won't fix itself soon: billing/subscription problems, spending caps, a model too small for the agent's requests
+  if (/billing|subscription|payment|spending cap|paid_plan|HTTP 413|request too large|context.{0,20}(length|window)/i.test(msg)) mins = 360;
   if (/HTTP 5\d\d|HTTP 529|overloaded|fetch failed|timeout|timed out|ECONN|ENOTFOUND|refused|Request failed after retries/i.test(msg)) mins = Math.max(mins, 3);
   if (mins) cooling.set(name, { until: Date.now() + mins * 60000, reason: msg.slice(0, 160) });
 }

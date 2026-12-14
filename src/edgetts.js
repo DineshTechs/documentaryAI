@@ -23,8 +23,9 @@ const VOICES = [
 ];
 const defaultVoice = (lang) => (/hindi|हिन्दी|हिंदी|bhojpuri|hi\b/i.test(lang || '') ? 'hi-IN-MadhurNeural' : 'en-IN-PrabhatNeural');
 
+let skew = 0; // seconds our clock differs from Microsoft's (corrected from the Date header of a refusal)
 function secMsGec() {
-  let t = Math.floor(Date.now() / 1000) + 11644473600; // Windows epoch
+  let t = Math.floor(Date.now() / 1000 + skew) + 11644473600; // Windows epoch
   t -= t % 300;
   return crypto.createHash('sha256').update(`${BigInt(t) * 10000000n}${TOKEN}`).digest('hex').toUpperCase();
 }
@@ -40,7 +41,7 @@ function wsConnect(url, headers, { timeout = 60000 } = {}) {
       headers: { ...headers, Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Key': key, 'Sec-WebSocket-Version': '13', Host: u.host },
       timeout,
     });
-    req.on('response', (res) => { let b = ''; res.on('data', (d) => { b += d; }); res.on('end', () => reject(Object.assign(new Error(`HTTP ${res.statusCode}${b ? `: ${b.slice(0, 200)}` : ''}`), { status: res.statusCode }))); });
+    req.on('response', (res) => { let b = ''; res.on('data', (d) => { b += d; }); res.on('end', () => reject(Object.assign(new Error(`HTTP ${res.statusCode}${b ? `: ${b.slice(0, 200)}` : ''}`), { status: res.statusCode, date: res.headers.date }))); });
     req.on('timeout', () => req.destroy(new Error('connection timed out')));
     req.on('error', reject);
     req.on('upgrade', (res, socket, head) => {
@@ -109,7 +110,8 @@ async function speakOnce(text, { voice, rate = '+0%', pitch = '+0Hz', baseUrl } 
   const ws = await wsConnect(url, {
     Origin: 'chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold', Pragma: 'no-cache', 'Cache-Control': 'no-cache',
     'User-Agent': `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36 Edg/${major}.0.0.0`,
-    'Accept-Encoding': 'gzip, deflate, br', 'Accept-Language': 'en-US,en;q=0.9',
+    'Accept-Encoding': 'gzip, deflate, br, zstd', 'Accept-Language': 'en-US,en;q=0.9',
+    Cookie: `muid=${crypto.randomBytes(16).toString('hex').toUpperCase()};`, // Microsoft now refuses requests without it
   });
   return new Promise((resolve, reject) => {
     const chunks = [];
@@ -136,10 +138,12 @@ async function speak(text, opts = {}) {
   try { return await speakOnce(text, { ...opts, voice }); }
   catch (e) {
     if (e.status !== 403 || opts.baseUrl) throw new Error(`Edge voice: ${e.message}`);
-    const v = await latestEdgeVersion(); // the claimed Edge version went stale: use the current one and try again
-    if (!v || v === EDGE_VERSION) throw new Error(`Edge voice refused the request (HTTP 403). Microsoft may have changed the service.`);
-    EDGE_VERSION = v;
-    return speakOnce(text, { ...opts, voice });
+    // refused: correct our clock from Microsoft's (the token depends on the time) and use the current Edge version
+    if (e.date) { const d = Date.parse(e.date); if (d) skew = (d - Date.now()) / 1000; }
+    const v = await latestEdgeVersion();
+    if (v) EDGE_VERSION = v;
+    try { return await speakOnce(text, { ...opts, voice }); }
+    catch (e2) { throw new Error(`Edge voice refused the request (${e2.message}; Edge version ${EDGE_VERSION}). Microsoft may have changed or blocked the service from this server.`); }
   }
 }
 
