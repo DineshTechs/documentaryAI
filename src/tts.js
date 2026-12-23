@@ -463,6 +463,19 @@ async function listVoices(provider, fresh = false) {
     const r = await fetch('https://api.elevenlabs.io/v1/voices', { headers: { 'xi-api-key': key }, signal: AbortSignal.timeout(30000) });
     if (!r.ok) throw new Error(`ElevenLabs voices: HTTP ${r.status} ${(await r.text()).slice(0, 200)}`);
     voices = ((await r.json()).voices || []).map(normVoice).filter(Boolean);
+    // On the free plan the API may only use ElevenLabs' default voices and your own; Voice Library voices need a paid
+    // plan (the ElevenLabs website can still use them, which is why they work there)
+    let tier = '';
+    try { const sub = await fetch('https://api.elevenlabs.io/v1/user/subscription', { headers: { 'xi-api-key': key }, signal: AbortSignal.timeout(20000) }); if (sub.ok) tier = String((await sub.json()).tier || ''); } catch (_) { /* unknown */ }
+    const free = /^free$/i.test(tier);
+    voices = voices.map((v) => {
+      const raw = v.raw || {}, cat = String(raw.category || '');
+      // usable: ElevenLabs' default voices, or voices you made yourself; voices added from the Voice Library
+      // (even "generated" ones such as Sanjay) belong to someone else
+      const own = raw.is_owner === true || (raw.is_owner == null && !(raw.sharing && (raw.sharing.original_voice_id || raw.sharing.public_owner_id)) && /^(cloned|generated)$/i.test(cat));
+      const locked = free && !/^premade$/i.test(cat) && !own;
+      return { ...v, access: locked ? 'locked' : 'ok', why: locked ? 'Voice Library voice: the API needs a paid plan' : '', plan: tier };
+    }).sort((a, b) => (a.access === b.access ? 0 : a.access === 'ok' ? -1 : 1));
   } else if (provider === 'aiawaaz') {
     const c = awaazClient();
     const tool = (await c.tools()).find((t) => t.name === 'list_voices');
@@ -503,7 +516,11 @@ async function synthesize(text, outPath, voice = null, provider = null) {
     const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(vid)}?output_format=mp3_44100_128`, {
       method: 'POST', headers: { 'xi-api-key': key, 'content-type': 'application/json', accept: 'audio/mpeg' },
       body: JSON.stringify({ text, model_id: s.elevenlabs_model || 'eleven_multilingual_v2' }), signal: AbortSignal.timeout(300000) });
-    if (!r.ok) throw new Error(`ElevenLabs error ${r.status}: ${(await r.text()).slice(0, 400)}`);
+    if (!r.ok) {
+      const body = (await r.text()).slice(0, 400);
+      if (/paid_plan_required|library voices/i.test(body)) throw new Error(`ElevenLabs error ${r.status}: this is a Voice Library voice, and on the free plan the API can only use ElevenLabs' default voices (e.g. Rachel, Adam, Brian) or your own cloned ones. Choose one of those in Settings → Narration voice (the list now shows only voices your plan can use). (${body.slice(0, 160)})`);
+      throw new Error(`ElevenLabs error ${r.status}: ${body}`);
+    }
     buf = Buffer.from(await r.arrayBuffer());
   } else if (provider === 'aiawaaz') {
     buf = await aiawaazSpeech(text, voice);

@@ -208,6 +208,8 @@ r.get('/api/tts/voices/:provider', async (req, res, { provider }) => {
     let voices = await tts.listVoices(provider, /fresh=1/.test(req.url));
     let plan = null;
     if (provider === 'aiawaaz') { voices = await tts.markAccess(voices); plan = await tts.awaazPlan(); }
+    // ElevenLabs free plan: hide Voice Library voices the API refuses (?all=1 shows them)
+    if (provider === 'elevenlabs') { plan = (voices[0] || {}).plan || null; if (!/all=1/.test(req.url) && voices.some((v) => v.access === 'ok')) voices = voices.filter((v) => v.access !== 'locked'); }
     json(res, { voices: voices.map(({ raw, ...v }) => v), plan, versions: provider === 'aiawaaz' ? tts.planVersions() : [], check: provider === 'aiawaaz' ? tts.checkJob : null });
   } catch (e) { throw new HttpError(400, e.message); }
 });

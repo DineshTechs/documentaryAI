@@ -683,6 +683,15 @@ async function configure() {
     }
     // the menu button next to the message box opens the Studio Mini App (needs https)
     if (base.startsWith('https://')) await b.call('setChatMenuButton', { menu_button: { type: 'web_app', text: 'Studio', web_app: { url: `${base}/tg` } } }).catch(() => {});
+    // the bot's profile photo = the app's icon (once; again only if the icon file changes)
+    try {
+      const icon = path.join(__dirname, '..', 'static', 'bot-avatar.jpg');
+      const ver = `${fs.statSync(icon).size}`;
+      if (cfg().avatar_v !== ver) {
+        await b.call('setMyProfilePhoto', { photo: { type: 'static', photo: 'attach://avatar' } }, { avatar: { path: icon, name: 'avatar.jpg' } });
+        saveCfg({ ...cfg(), avatar_v: ver });
+      }
+    } catch (err) { STATUS.avatar_error = err.message; }
     bot = b;
     Object.assign(STATUS, { running: true, username: me.username, error: null, mode, _key: key });
     if (mode === 'polling') { pollToken = tok; poll(tok); } else pollToken = null;
