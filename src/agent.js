@@ -516,9 +516,10 @@ async function voiceLanguageCheck(p, prov, t) {
   const english = /\b(en|american|british|australian|english|en-US|en-GB)\b/i.test(info) && !/indian|hindi|hi-IN|\bhi\b/i.test(info);
   const hindiLike = /hindi|हिन्दी|हिंदी|hinglish|bhojpuri|marathi/i.test(lang);
   if (english && hindiLike) {
-    store.updateProject(p.id, { voice_lang_warned: true });
-    store.addEvent(p.id, 'error', `🎙 The narration voice (${(info || prov).slice(0, 80)}) is an English voice, but this film is in ${lang}: Hindi words will be pronounced wrongly. Choose a Hindi/Indian voice in Settings → Narration voice (AI Awaaz, Microsoft Edge Madhur or Swara, or an Indian voice you made yourself).`, { fatal: true });
+    store.updateProject(p.id, { voice_lang_warned: true }); // stops once; Resume goes on with the voice if the user keeps it
+    return `⛔ Stopped at the voice stage: the narration voice (${(info || prov).slice(0, 80)}) is an English voice, but this film is in ${lang}, so Hindi words would be pronounced wrongly. Choose a Hindi/Indian voice in Settings → Narration voice (AI Awaaz, Microsoft Edge Madhur or Swara, or an Indian voice you made yourself), then press Resume. (Press Resume without changing it to use this voice anyway.)`;
   }
+  return null;
 }
 
 // lines whose audio was made with another voice than the film's voice now (one narrator per film)
@@ -691,7 +692,8 @@ async function executeTool(r, p, name, a) {
       const fv = filmVoice(p);
       const { t, order, mode, keyOf } = fv;
       let { active } = fv;
-      await voiceLanguageCheck(p, order[0], t);
+      const wrongVoice = await voiceLanguageCheck(p, order[0], t);
+      if (wrongVoice) return { stop: true, content: wrongVoice };
       const metaFile = path.join(projectRoot(p), 'audio', '.tts.json'); // app-owned, not written by the model
       let meta = {}; try { meta = JSON.parse(fs.readFileSync(metaFile, 'utf8')); } catch (_) {}
       const { sig } = fv;
@@ -772,10 +774,11 @@ async function executeTool(r, p, name, a) {
             : /credit|quota|balance|insufficient|limit|402|payment/i.test(err) ? 'the voice account is out of credit or hit a limit'
             : /401|403|api key|unauthori|forbidden/i.test(err) ? 'the voice API key is missing or wrong'
             : 'the voice service returned an error';
-          return { content: `${out.length ? `Done before the failure:\n${out.join('\n')}\n\n` : ''}Voice generation failed on ${l.id}: ${err}\n\n` +
-            `Most likely: ${kind}.${order.length < 2 ? ' No backup voice is set up: the user can tick backup voices in Settings → Narration voice (Microsoft Edge voices are free).' : ''} Tell the user this exact error in English (quote it) and what it likely means. ` +
-            `Do not ask them to re-select or re-test the voice unless the error is about the voice itself, and do not retry more than once. ` +
-            `You can keep working on scenes with estimated timing meanwhile.` };
+          // only the user can fix this (credit, key, plan, voice): stop the film here instead of going on without a voice
+          const left = lines.filter((x) => !meta[x.id]).length;
+          return { stop: true, content: `⛔ Stopped at the voice stage: the narration voice failed on ${l.id} (${left} of ${lines.length} line(s) still have no voice).\n` +
+            `Error: ${err.slice(0, 300)}\nMost likely: ${kind}.\n` +
+            `Fix it in Settings → Narration voice (add credit, choose another voice, or tick a backup voice such as the free Microsoft Edge Hindi voices), then press Resume. The lines already made are kept.` };
         }
       }
       const failed = out.filter((x) => /: FAILED/.test(x)).map((x) => x.split(':')[0]);
