@@ -335,10 +335,21 @@ H.say = async (c, a) => {
 // ---------------------------------------------------------------- Mini App + autopilot
 const miniUrl = (pid) => { const base = youtube.publicUrl(); return base.startsWith('https://') ? `${base}/tg${pid ? `?film=${pid}` : ''}` : null; };
 const miniBtn = (label, pid) => { const u = miniUrl(pid); return u ? { text: label, web_app: { url: u } } : null; };
-H.app = async (c) => {
+// A pinned "Open Studio" message at the top of the chat, so the Mini App is always one tap away while the
+// button next to the message box keeps the list of commands (Telegram allows only one thing there).
+async function pinStudio(chat, again = false) {
   const b = miniBtn('📱 Open Studio');
-  if (!b) return send(c, 'The Mini App needs the app on an https address (your server, or start_tunnel.bat on the PC).');
-  await send(c, 'Open the Studio inside Telegram:', { inline_keyboard: [[b]] });
+  if (!b || !bot) return false;
+  if (!again && chatState(chat).pin_url === b.web_app.url) return true;
+  const old = chatState(chat).pin_msg;
+  const m = await bot.call('sendMessage', { chat_id: chat, text: '📱 <b>Documentary Studio</b> — tap to open the app inside Telegram.', parse_mode: 'HTML', disable_notification: true, reply_markup: { inline_keyboard: [[b]] } });
+  if (old) await bot.call('unpinChatMessage', { chat_id: chat, message_id: old }).catch(() => {});
+  await bot.call('pinChatMessage', { chat_id: chat, message_id: m.message_id, disable_notification: true }).catch(() => {});
+  setChat(chat, { pin_url: b.web_app.url, pin_msg: m.message_id });
+  return true;
+}
+H.app = async (c) => {
+  if (!(await pinStudio(c, true).catch(() => false))) return send(c, 'The Mini App needs the app on an https address (your server, or start_tunnel.bat on the PC).');
 };
 H.autopilot = async (c, a) => {
   const ap = require('./autopilot');
@@ -544,6 +555,7 @@ async function handleUpdate(u) {
     }
     return send(chat, `🔒 This bot is private. To pair, open the web app → Settings → Telegram and use the pairing link or send <code>/start CODE</code>. Your Telegram user ID is <code>${user.id}</code>.`);
   }
+  pinStudio(chat).catch(() => {});
   try {
     if (text.startsWith('/')) {
       const [cmdRaw, ...rest] = text.slice(1).split(' ');
@@ -695,6 +707,8 @@ async function configure() {
       }
     } catch (err) { STATUS.avatar_error = err.message; }
     bot = b;
+    // the pinned Studio button for every paired chat (only when missing or the address changed)
+    if (!menuApp) for (const u of cfg().allowed || []) pinStudio(u.id).catch(() => {});
     Object.assign(STATUS, { running: true, username: me.username, error: null, mode, _key: key });
     if (mode === 'polling') { pollToken = tok; poll(tok); } else pollToken = null;
   } catch (err) {
