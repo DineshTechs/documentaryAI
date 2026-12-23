@@ -392,3 +392,4 @@ label.follow input { margin: 0; }
 .brow .bst .ok { color: var(--green); font-size: 12.5px; } .brow .bst .warn { color: #f2c66d; font-size: 12.5px; }
 .vopt.asbackup { border-left: 3px solid var(--dim); padding-left: 10px; }
 .vopt.asbackup::before { content: "Backup voice " attr(data-name); display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+.ap-days { display: flex; gap: 12px; flex-wrap: wrap; } .ap-days label { margin: 0; display: flex; gap: 4px; align-items: center; } .ap-days input { width: auto; }

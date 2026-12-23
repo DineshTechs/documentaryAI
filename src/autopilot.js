@@ -1,0 +1,208 @@
+'use strict';
+// Autopilot: makes films on a schedule with no one watching.
+//   1. at the times you set (your time zone), it picks a topic: your saved ideas first, then today's trends
+//   2. creates the film and starts the agent
+//   3. approves the agent's questions itself (or, if you choose, waits for you to approve the story on Telegram,
+//      and approves it after a few hours if you don't answer)
+//   4. resumes a film that stopped on an error (a few times), and
+//   5. uploads the finished film to YouTube with the privacy you chose.
+// Everything it does is written to the film's log, so Telegram tells you about it.
+const fs = require('fs');
+const path = require('path');
+const config = require('./config');
+const store = require('./store');
+
+const DEFAULTS = {
+  enabled: false, days: [1, 2, 3, 4, 5, 6, 0], times: ['10:00'], tz: '', per_day: 1,
+  source: 'both', theme: '', geo: 'IN', duration_s: 480, aspect: '16:9',
+  approve: 'auto', story_wait_h: 3, upload: 'private', resumes: 3,
+};
+const settings = () => ({ ...DEFAULTS, ...(store.getSetting('autopilot', {}) || {}) });
+const state = () => store.getSetting('autopilot_state', {}) || {};
+const setState = (fn) => { const s = state(); fn(s); store.setSetting('autopilot_state', s); return s; };
+const tzOf = (s) => s.tz || (store.getSetting('telegram', {}) || {}).timezone || 'Asia/Kolkata';
+const log = (pid, text, meta) => store.addEvent(pid, 'system', `🤖 Autopilot: ${text}`, meta);
+
+// ---------------------------------------------------------------- time
+function zoned(date, tz) { // {y,m,d,hh,mm,dow,ymd} of a moment in a time zone
+  const f = new Intl.DateTimeFormat('en-GB', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', weekday: 'short', hourCycle: 'h23' });
+  const o = Object.fromEntries(f.formatToParts(date).map((x) => [x.type, x.value]));
+  return { ymd: `${o.year}-${o.month}-${o.day}`, hh: +o.hour, mm: +o.minute, dow: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(o.weekday) };
+}
+const cleanTimes = (s) => [...new Set((s.times || []).map((t) => String(t).trim()).filter((t) => /^\d{1,2}:\d{2}$/.test(t)).map((t) => t.padStart(5, '0')))].sort();
+// the slot due now ("2026-12-23 10:00"), if any: today is a chosen day and a chosen time has passed (within 6 hours)
+function dueSlot(s, now = new Date()) {
+  const z = zoned(now, tzOf(s));
+  if (!(s.days || []).includes(z.dow)) return null;
+  const mins = z.hh * 60 + z.mm;
+  const past = cleanTimes(s).filter((t) => { const [h, m] = t.split(':').map(Number); const at = h * 60 + m; return mins >= at && mins - at < 360; });
+  return past.length ? `${z.ymd} ${past[past.length - 1]}` : null;
+}
+// the next scheduled run, for display
+function nextRun(s, now = new Date()) {
+  const tz = tzOf(s), times = cleanTimes(s), done = state().slots || [];
+  if (!s.enabled || !times.length || !(s.days || []).length) return null;
+  for (let add = 0; add < 8 * 24 * 60; add += 15) {
+    const d = new Date(now.getTime() + add * 60000), z = zoned(d, tz);
+    if (!(s.days || []).includes(z.dow)) continue;
+    const t = times.find((x) => { const [h, m] = x.split(':').map(Number); return z.hh * 60 + z.mm <= h * 60 + m && h * 60 + m - (z.hh * 60 + z.mm) < 15; });
+    if (t && !done.includes(`${z.ymd} ${t}`)) return { slot: `${z.ymd} ${t}`, tz };
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------- topics
+const norm = (t) => String(t || '').toLowerCase().replace(/[^\p{L}\p{N} ]+/gu, ' ').replace(/\s+/g, ' ').trim();
+function alreadyMade(title) {
+  const n = norm(title);
+  return store.projects().some((p) => { const m = norm(p.title); return m === n || (n.length > 12 && (m.includes(n) || n.includes(m))); });
+}
+async function pickTopic(s) {
+  if (s.source !== 'trends') {
+    const idea = store.ideas().filter((i) => !i.project_id && ['idea', 'research', ''].includes(i.status || '') && !alreadyMade(i.title))
+      .sort((a, b) => (a.created || 0) - (b.created || 0))[0];
+    if (idea) return { title: idea.title, topic: idea.notes || idea.title, idea_id: idea.id, from: 'your saved ideas' };
+    if (s.source === 'ideas') throw new Error('No unused ideas left in Ideas & calendar. Add some, or let autopilot use trending topics.');
+  }
+  const trends = require('./trends');
+  const res = await trends.find({ geo: s.geo || 'IN', lang: 'en', theme: s.theme || '', refresh: true });
+  const pick = (res.ideas || []).filter((i) => !alreadyMade(i.title)).sort((a, b) => (b.score || 0) - (a.score || 0))[0];
+  if (!pick) throw new Error('Trends gave no new documentary topic this time.');
+  const notes = [pick.topic, pick.why_now && `Why now: ${pick.why_now}`, pick.hook && `Hook idea (write it in the film's language): ${pick.hook}`, pick.visuals && `Visuals: ${pick.visuals}`].filter(Boolean).join('\n');
+  return { title: pick.title, topic: notes, from: `today's trends (${pick.source || 'trend'}, score ${pick.score}/10)` };
+}
+
+// ---------------------------------------------------------------- run
+const active = () => store.projects().filter((p) => p.autopilot && !['done'].includes(p.status) && p.stage !== 'done' && !p.autopilot_gave_up);
+let busy = false;
+async function runNow(why = 'manual') {
+  if (busy) throw new Error('Autopilot is already starting a film.');
+  busy = true;
+  try {
+    const s = settings();
+    const t = await pickTopic(s);
+    const services = require('./services');
+    const p = services.createProject({ title: t.title, topic: t.topic, idea_id: t.idea_id, duration_s: s.duration_s, aspect: s.aspect }, false);
+    store.updateProject(p.id, { autopilot: { at: Date.now(), why, from: t.from, resumes: 0 } });
+    log(p.id, `started this film (${why === 'manual' ? 'Run now' : `scheduled ${why}`}). Topic from ${t.from}.`);
+    require('./agent').kickoff(p.id).catch((e) => store.addEvent(p.id, 'error', `Could not start: ${e.message}`, { fatal: true }));
+    setState((st) => { st.runs = [{ pid: p.id, title: p.title, at: Date.now(), why }, ...(st.runs || [])].slice(0, 30); st.last_error = null; });
+    return store.getProject(p.id);
+  } catch (e) {
+    setState((st) => { st.last_error = { at: Date.now(), message: e.message }; });
+    throw e;
+  } finally { busy = false; }
+}
+
+// ---------------------------------------------------------------- watching the films it made
+const timers = new Map();
+function onEvent(ev) {
+  const p = store.getProject(ev.project_id);
+  if (!p || !p.autopilot) return;
+  const s = settings();
+  if (ev.kind === 'approval') {
+    const meta = ev.meta || {};
+    const story = (p.stage || 'story') === 'story' && meta.kind !== 'pictures';
+    if (s.approve === 'story' && story) {
+      log(p.id, `waiting for you to approve the story (Telegram or the app). It approves it by itself after ${s.story_wait_h} h if you don't answer.`, { minor: true });
+      return;
+    }
+    clearTimeout(timers.get(p.id));
+    timers.set(p.id, setTimeout(() => approveNow(p.id, meta.title), 4000));
+  } else if (ev.kind === 'done') {
+    if (!s.upload || s.upload === 'off') return;
+    setTimeout(() => uploadNow(p.id).catch((e) => log(p.id, `could not upload to YouTube: ${e.message}`, { fatal: true })), 5000);
+  }
+}
+function approveNow(pid, title) {
+  const p = store.getProject(pid);
+  if (!p || p.status !== 'awaiting_approval' || !p.pending) return;
+  log(pid, `approved "${title || p.pending.title}".`, { minor: true });
+  require('./agent').respondApproval(pid, true, 'Approved by autopilot. Keep going on your own; do not ask for approvals you can decide yourself.', true);
+}
+async function uploadNow(pid) {
+  const youtube = require('./youtube'), agent = require('./agent');
+  const p = store.getProject(pid);
+  const m = store.getMeta(pid) || {};
+  if (m.youtube_id) return;
+  await youtube.accessToken(); // throws when YouTube isn't connected
+  const s = settings();
+  if (['private', 'unlisted', 'public'].includes(s.upload)) youtube.saveMeta(pid, { privacy: s.upload });
+  if (youtube.startUpload(p, agent.projectRoot(p))) log(pid, `uploading to YouTube as ${s.upload}.`);
+}
+
+// every minute: start a scheduled film, approve stories nobody answered, resume films that stopped
+const lockFile = () => path.join(config.DATA_DIR, 'autopilot.lock');
+function haveLock() { // one process only (cPanel can run several)
+  try { const cur = JSON.parse(fs.readFileSync(lockFile(), 'utf8')); if (cur.pid !== process.pid && Date.now() - cur.t < 150000) return false; } catch (_) { /* free */ }
+  try { fs.writeFileSync(lockFile(), JSON.stringify({ pid: process.pid, t: Date.now() })); } catch (_) { /* */ }
+  return true;
+}
+async function tick(now = new Date()) {
+  if (!haveLock()) return;
+  const s = settings();
+  const agent = require('./agent');
+  for (const p of active()) {
+    const ap = p.autopilot || {};
+    if (p.status === 'awaiting_approval' && p.pending) {
+      const since = (store.getEvents(p.id).filter((e) => e.kind === 'approval').pop() || {}).created || 0;
+      const story = (p.stage || 'story') === 'story' && p.pending.kind !== 'pictures';
+      const waitS = s.approve === 'story' && story ? s.story_wait_h * 3600 : 60;
+      if (since && now / 1000 - since > waitS) approveNow(p.id, p.pending.title);
+    } else if (p.status !== 'running' && !agent.isRunning(p.id)) {
+      // stopped (error, step limit, server restart): resume after 10 minutes, a few times
+      const last = (store.getEvents(p.id).slice(-1)[0] || {}).created || 0;
+      if (now / 1000 - last < 600) continue;
+      if ((ap.resumes || 0) >= s.resumes) {
+        store.updateProject(p.id, { autopilot_gave_up: true });
+        log(p.id, `stopped trying after ${s.resumes} automatic resumes. Look at the log, then press Resume.`, { fatal: true });
+        continue;
+      }
+      store.updateProject(p.id, { autopilot: { ...ap, resumes: (ap.resumes || 0) + 1 } });
+      log(p.id, `resuming the film by itself (${(ap.resumes || 0) + 1}/${s.resumes}).`);
+      try { require('./services').startOrResume(p.id); } catch (e) { log(p.id, `could not resume: ${e.message}`, { minor: true }); }
+    }
+  }
+  if (!s.enabled) return;
+  const slot = dueSlot(s, now);
+  if (!slot || (state().slots || []).includes(slot)) return;
+  setState((st) => { st.slots = [slot, ...(st.slots || [])].slice(0, 60); });
+  const today = slot.slice(0, 10);
+  const madeToday = (state().runs || []).filter((r) => r.why !== 'manual' && String(r.why).startsWith(today)).length;
+  if (madeToday >= Math.max(1, s.per_day)) return;
+  if (active().some((p) => p.status === 'running' || agent.isRunning(p.id) || p.status === 'awaiting_approval')) {
+    setState((st) => { st.last_error = { at: Date.now(), message: `Skipped ${slot}: the previous autopilot film is still being made.` }; });
+    return;
+  }
+  try { await runNow(slot); } catch (_) { /* recorded in state */ }
+}
+
+function status() {
+  const s = settings(), st = state();
+  return { settings: s, tz: tzOf(s), next: nextRun(s), runs: (st.runs || []).slice(0, 10).map((r) => ({ ...r, status: (store.getProject(r.pid) || {}).status || 'deleted', stage: (store.getProject(r.pid) || {}).stage })),
+    last_error: st.last_error || null, active: active().map((p) => ({ id: p.id, title: p.title, status: p.status, stage: p.stage })) };
+}
+function save(b) {
+  const s = settings();
+  const n = { ...s };
+  if ('enabled' in b) n.enabled = !!b.enabled;
+  if (Array.isArray(b.days)) n.days = b.days.map(Number).filter((d) => d >= 0 && d <= 6);
+  if (b.times != null) n.times = (Array.isArray(b.times) ? b.times : String(b.times).split(/[ ,]+/)).map((t) => String(t).trim()).filter((t) => /^\d{1,2}:\d{2}$/.test(t)).map((t) => t.padStart(5, '0')).slice(0, 6);
+  if (b.tz != null) n.tz = String(b.tz).trim().slice(0, 60);
+  for (const k of ['per_day', 'duration_s', 'story_wait_h', 'resumes']) if (b[k] != null && !Number.isNaN(+b[k])) n[k] = Math.max(k === 'resumes' ? 0 : 1, +b[k]);
+  for (const [k, ok] of [['source', ['both', 'ideas', 'trends']], ['approve', ['auto', 'story']], ['upload', ['off', 'private', 'unlisted', 'public']], ['aspect', ['16:9', '9:16']]]) if (ok.includes(b[k])) n[k] = b[k];
+  for (const k of ['theme', 'geo']) if (b[k] != null) n[k] = String(b[k]).slice(0, k === 'geo' ? 2 : 120);
+  if (n.tz) { try { new Intl.DateTimeFormat('en', { timeZone: n.tz }); } catch (_) { throw new Error(`Unknown time zone "${n.tz}" (e.g. Asia/Kolkata)`); } }
+  store.setSetting('autopilot', n);
+  return status();
+}
+
+let started = false;
+function start() {
+  if (started) return;
+  started = true;
+  store.onEvent((ev) => { try { onEvent(ev); } catch (_) { /* never break the event flow */ } });
+  setInterval(() => tick().catch(() => {}), 60000).unref();
+}
+
+module.exports = { start, tick, runNow, status, save, settings, dueSlot, nextRun, onEvent, _uploadNow: uploadNow };

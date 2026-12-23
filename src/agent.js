@@ -118,6 +118,24 @@ function languageRules(lang) {
   return `- Narration and on-screen text in ${lang}.`;
 }
 
+// Is the script written in the film's language? Checked by the writing system (Hindi = Devanagari, etc.).
+const SCRIPTS = [[/hindi|हिन्दी|हिंदी|marathi|nepali|bhojpuri|maithili|sanskrit/i, /\p{Script=Devanagari}/u, 'Devanagari'],
+  [/bengali|bangla|assamese/i, /\p{Script=Bengali}/u, 'Bengali'], [/tamil/i, /\p{Script=Tamil}/u, 'Tamil'], [/telugu/i, /\p{Script=Telugu}/u, 'Telugu'],
+  [/gujarati/i, /\p{Script=Gujarati}/u, 'Gujarati'], [/punjabi/i, /\p{Script=Gurmukhi}/u, 'Gurmukhi'], [/kannada/i, /\p{Script=Kannada}/u, 'Kannada'],
+  [/malayalam/i, /\p{Script=Malayalam}/u, 'Malayalam'], [/urdu|arabic/i, /\p{Script=Arabic}/u, 'Arabic']];
+function wrongLanguage(root, lang) {
+  if (/hinglish/i.test(lang)) return null; // mixed on purpose
+  let txt = '';
+  try { txt = fs.readFileSync(path.join(root, 'script.md'), 'utf8').replace(/^#.*$/gm, '').replace(/^\|.*$/gm, ''); } catch (_) { return null; }
+  const letters = txt.match(/\p{L}/gu) || [];
+  if (letters.length < 200) return null;
+  const want = SCRIPTS.find(([re]) => re.test(lang));
+  const latin = letters.filter((c) => /\p{Script=Latin}/u.test(c)).length / letters.length;
+  if (want) { const share = letters.filter((c) => want[1].test(c)).length / letters.length; return share < 0.5 ? `mostly ${latin > 0.5 ? 'English' : 'another'} letters, but the film language is ${lang} (${want[2]} script)` : null; }
+  if (/english/i.test(lang) && latin < 0.5) return `not in English letters, but the film language is ${lang}`;
+  return null;
+}
+
 const fmtLen = (s) => (s >= 120 ? `${Math.round(s / 6) / 10} minutes` : `${s} seconds`);
 const targetWords = (p) => Math.round((p.duration_s || 90) * 2.5);
 const wordCount = (t) => (String(t || '').replace(/^#.*$/gm, '').replace(/\|/g, ' ').match(/[\p{L}\p{M}\p{N}]+/gu) || []).length;
@@ -204,6 +222,8 @@ ${progressReport(p)}
 - Name: ${channel.name || '(not set)'}; style and audience: ${channel.style || '(not set)'}${(channel.recent_titles || []).length ? `\n- Recent videos on the channel (match their style; don't repeat them): ${channel.recent_titles.slice(0, 12).join(' | ')}` : ''}
 
 ## Language of this film: ${filmLanguage(p)}
+The topic and notes may be written in English (e.g. a hook from a trending idea): always TRANSLATE them; never copy
+English sentences into the narration of a film in another language.
 The film language is ONLY for what the audience hears and reads: narration lines, script.md, captions and on-screen
 text${filmLanguage(p) === 'English' ? '' : ' (and the YouTube title/description, which the app writes separately)'}.
 Everything you say to the user is ALWAYS in English: chat messages, approval requests (title and summary), notes,
@@ -915,6 +935,14 @@ async function loop(r) {
             store.updateProject(pid, { short_blocks: (pr.short_blocks || 0) + 1 });
             store.addMessage(pid, { role: 'tool', tool_call_id: tc.id, name, content: `Not sent: script.md has about ${words} words, but this ${fmtLen(pr.duration_s || 90)} film needs about ${want} (150 words per minute). Expand it first: explain the background and the "why" and "how" of each key moment, add the evidence, numbers with comparisons, examples, what people at the time thought, and the consequences, chapter by chapter. Don't pad with repetition. Then update beats.md and ask again.` });
             store.addEvent(pid, 'system', `Script too short (${words} of ~${want} words): the agent is expanding it before asking you.`);
+            continue;
+          }
+          // written in the wrong language (e.g. an English hook from a trending idea pulled the whole script into English)
+          const wl = (pr.stage || 'story') === 'story' && (pr.lang_blocks || 0) < 2 ? wrongLanguage(projectRoot(pr), filmLanguage(pr)) : null;
+          if (wl) {
+            store.updateProject(pid, { lang_blocks: (pr.lang_blocks || 0) + 1 });
+            store.addMessage(pid, { role: 'tool', tool_call_id: tc.id, name, content: `Not sent: script.md is ${wl}. Rewrite the whole narration in ${filmLanguage(pr)} (translate the hook and any English notes from the topic too), following the language rules, then update beats.md and ask again.` });
+            store.addEvent(pid, 'system', `The script came out in the wrong language (${wl}): the agent is rewriting it in ${filmLanguage(pr)} before asking you.`);
             continue;
           }
           const kind = a.kind === 'pictures' || /\bpictures?\b|\bimages?\b|storyboard/i.test(a.title || '') && /confirm|check|approve/i.test(a.title || '') ? 'pictures' : undefined;

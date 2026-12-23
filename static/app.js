@@ -1081,7 +1081,7 @@ function drawTrends(d) {
          ["Anniversaries (7 days)", (d.raw.anniversaries || []).map((x) => [`${x.date.slice(5)} · ${x.years} yrs: ${x.title}`, x.url])], ["YouTube", (d.raw.youtube || []).map((x) => [`${x.title} — ${x.channel}`, x.url])]]
         .map(([t, rows]) => `<div><h4>${t}</h4>${rows.length ? `<ol>${rows.slice(0, 25).map(([a, u]) => `<li>${u ? `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(a)}</a>` : esc(a)}</li>`).join("")}</ol>` : `<div class="hint">—</div>`}</div>`).join("")}</div></details>`;
   $("#tr-ref").onclick = (e) => { e.preventDefault(); window._trRefresh && window._trRefresh(); };
-  const notes = (i) => [i.topic, i.why_now && `Why now: ${i.why_now}`, i.hook && `Hook: ${i.hook}`, i.visuals && `Visuals: ${i.visuals}`].filter(Boolean).join("\n");
+  const notes = (i) => [i.topic, i.why_now && `Why now: ${i.why_now}`, i.hook && `Hook idea (write it in the film's language): ${i.hook}`, i.visuals && `Visuals: ${i.visuals}`].filter(Boolean).join("\n");
   $$("[data-save]", out).forEach((b) => (b.onclick = () => act(b, async () => { const i = d.ideas[+b.dataset.save]; await api("/api/ideas", { method: "POST", body: { title: i.title, notes: notes(i) } }); b.textContent = "✓ Saved"; b.disabled = true; drawIdeas(); })));
   $$("[data-film]", out).forEach((b) => (b.onclick = () => { const i = d.ideas[+b.dataset.film]; newFilmModal({ title: i.title, notes: notes(i) }); }));
 }
@@ -1231,8 +1231,39 @@ async function loadCombo(id, loaders, fresh = false, btn = null) {
 // ------------------------------------------------------------ settings
 const SETTINGS_SECTIONS = [
   ["overview", "Overview", "◎"], ["channel", "Channel", "📺"], ["ai", "AI models", "🤖"], ["voice", "Narration voice", "🎙"],
-  ["youtube", "YouTube", "▶"], ["telegram", "Telegram", "✈"], ["research", "Research", "🔎"], ["system", "System", "⚙"],
+  ["youtube", "YouTube", "▶"], ["telegram", "Telegram", "✈"], ["autopilot", "Autopilot", "🛫"], ["research", "Research", "🔎"], ["system", "System", "⚙"],
 ];
+
+// ---------- Autopilot: films on a schedule (topic → film → approvals → YouTube), its own save button
+async function autopilotPane(box) {
+  let st;
+  try { st = await api("/api/autopilot"); } catch (e) { box.innerHTML = `<p class="hint warn">${esc(e.message)} (restart the app after updating)</p>`; return; }
+  const s = st.settings, D = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  const field = (id, label, value, opts = {}) => `<div><label for="${id}">${label}</label><input id="${id}" ${opts.type ? `type="${opts.type}"` : ""} value="${esc(value == null ? "" : value)}" placeholder="${esc(opts.ph || "")}" autocomplete="off"></div>`;
+  const dot = $('.snav a[data-sec="autopilot"] .sdot'); if (dot) dot.className = `sdot ${s.enabled ? "ok" : "todo"}`;
+  box.innerHTML = `<h2>Autopilot ${s.enabled ? '<span class="pill done">ON</span>' : '<span class="pill idle">OFF</span>'}</h2>
+    <p class="hint">Makes films by itself: at the times below it picks a topic (your saved ideas first, then today's trends), makes the film, answers the agent's approval questions, and uploads the finished film to YouTube. Telegram keeps you posted, and you can step in at any time. It also restarts a film that stopped on an error (up to ${s.resumes} times).</p>
+    ${st.next && s.enabled ? `<p>Next film: <b>${esc(st.next.slot)}</b> (${esc(st.tz)})</p>` : ""}${st.last_error ? `<p class="hint warn">⚠️ ${esc(st.last_error.message)}</p>` : ""}
+    <div class="btnrow"><button class="${s.enabled ? "" : "primary"}" id="ap-tog">${s.enabled ? "⏸ Turn off" : "▶ Turn on"}</button><button id="ap-run">🎬 Make one now</button></div>
+    <label>Days</label><div class="ap-days">${[1, 2, 3, 4, 5, 6, 0].map((d) => `<label class="check"><input type="checkbox" value="${d}" ${s.days.includes(d) ? "checked" : ""}> ${D[d]}</label>`).join("")}</div>
+    <div class="row">${field("ap-times", "Times (24 h, comma separated)", s.times.join(", "), { ph: "10:00, 18:00" })}${field("ap-per", "Films per day", s.per_day, { type: "number" })}${field("ap-tz", "Time zone", s.tz || st.tz, { ph: "Asia/Kolkata" })}</div>
+    <div class="row"><div><label for="ap-src">Topics from</label><select id="ap-src"><option value="both">My saved ideas first, then trends</option><option value="ideas">Only my saved ideas</option><option value="trends">Only today's trends</option></select></div>
+      ${field("ap-theme", "Theme for trends (optional)", s.theme, { ph: "e.g. Indian history, space, AI" })}
+      <div><label for="ap-fmt">Format</label><select id="ap-fmt"><option value="480">Documentary · 8 min</option><option value="600">Documentary · 10 min</option><option value="300">Documentary · 5 min</option><option value="short">YouTube Short · 60 s</option></select></div></div>
+    <div class="row"><div><label for="ap-apr">Approvals</label><select id="ap-apr"><option value="auto">Approve everything automatically</option><option value="story">I approve the story (by itself after the hours below)</option></select></div>
+      ${field("ap-wait", "Approve the story by itself after (hours)", s.story_wait_h, { type: "number" })}
+      <div><label for="ap-up">Upload to YouTube when finished</label><select id="ap-up"><option value="private">Yes, as private (I publish it)</option><option value="unlisted">Yes, unlisted</option><option value="public">Yes, public</option><option value="off">No, I upload myself</option></select></div></div>
+    <div class="btnrow"><button class="primary" id="ap-save">Save autopilot</button></div>
+    <h3>Recent autopilot films</h3>${st.runs.map((r) => `<div><a href="#/films/${r.pid}">#${r.pid} ${esc(r.title)}</a> <span class="pill ${esc(r.status)}">${esc(r.status)}</span> <span class="hint">${esc(r.why === "manual" ? "Make one now" : r.why)}</span></div>`).join("") || '<p class="hint">None yet.</p>'}
+    <p class="hint" style="margin-top:14px">📱 Also in Telegram: the bot's <b>Studio</b> menu button opens this app inside Telegram (needs your https address), and /autopilot shows the status.</p>`;
+  $("#ap-src").value = s.source; $("#ap-apr").value = s.approve; $("#ap-up").value = s.upload;
+  $("#ap-fmt").value = s.aspect === "9:16" ? "short" : String(s.duration_s); if (!$("#ap-fmt").value) $("#ap-fmt").value = "480";
+  const body = () => { const short = $("#ap-fmt").value === "short"; return { days: $$(".ap-days input").filter((c) => c.checked).map((c) => +c.value), times: $("#ap-times").value, per_day: +$("#ap-per").value, tz: $("#ap-tz").value.trim(),
+    source: $("#ap-src").value, theme: $("#ap-theme").value.trim(), duration_s: short ? 60 : +$("#ap-fmt").value, aspect: short ? "9:16" : "16:9", approve: $("#ap-apr").value, story_wait_h: +$("#ap-wait").value, upload: $("#ap-up").value }; };
+  $("#ap-save").onclick = (e) => act(e.target, async () => { await api("/api/autopilot", { method: "PUT", body: body() }); toast("Autopilot saved"); autopilotPane(box); });
+  $("#ap-tog").onclick = (e) => act(e.target, async () => { await api("/api/autopilot", { method: "PUT", body: { ...body(), enabled: !s.enabled } }); toast(s.enabled ? "Autopilot off" : "Autopilot on"); autopilotPane(box); });
+  $("#ap-run").onclick = (e) => act(e.target, async () => { const p = await api("/api/autopilot/run", { method: "POST" }); toast(`Autopilot started #${p.id}`); location.hash = `#/films/${p.id}`; });
+}
 
 async function viewSettings(section = "overview") {
   if (!SETTINGS_SECTIONS.some(([k]) => k === section)) section = "overview";
@@ -1269,6 +1300,7 @@ async function viewSettings(section = "overview") {
     voice: voiceReady ? ["ok", META.tts_providers[vp].split(" (")[0] + ((tts.backups || []).filter((x) => x !== vp).length ? ` → ${(tts.backups || []).filter((x) => x !== vp).map((x) => (META.tts_providers[x] || x).split(" (")[0]).join(" → ")}` : "")] : vp === "none" ? ["todo", "No voice: films are silent (fine for testing)"] : ["need", "Voice chosen but key/voice missing"],
     youtube: ytStatus.connected ? ["ok", `Connected: ${ytStatus.channel || "your channel"}`] : ["todo", "Not connected (needed only for auto-upload)"],
     telegram: tg.enabled && has(tg.bot_token) ? ["ok", "Enabled"] : ["todo", "Optional: control from your phone"],
+    autopilot: ["todo", "Optional: make films on a schedule"],
     research: ["ok", `${has(se.brave_key) ? "Brave Search" : "Wikipedia"} · video: Commons, Internet Archive, NASA${has(se.pexels_key) ? " + Pexels" : ""}${has(se.pixabay_key) ? " + Pixabay" : ""}`],
     system: dbs.backend === "mongodb" && dbs.ok ? ["ok", `MongoDB (${dbs.db})`] : dbs.error ? ["need", `Database problem: ${dbs.error}`] : ["ok", "Local files"],
   };
@@ -1408,6 +1440,7 @@ async function viewSettings(section = "overview") {
       <div class="box" id="tg-status" style="margin-top:14px">Loading status…</div>
     </section>
 
+    <section class="spane" data-pane="autopilot"><div id="ap-pane"><div class="spin"></div></div></section>
     <section class="spane" data-pane="research">
       <h2>Research</h2><p class="hint">The agent always uses Wikipedia and reads web pages. Add a Brave Search key for full web search (free tier available at brave.com/search/api).</p>
       <div class="row">${field("s-brave", "Brave Search API key (optional)", se.brave_key, { type: "password" })}<div></div></div>
@@ -1439,8 +1472,9 @@ async function viewSettings(section = "overview") {
   const show = (k) => {
     $$(".spane").forEach((p) => (p.style.display = p.dataset.pane === k ? "" : "none"));
     $$(".snav a").forEach((a) => a.classList.toggle("on", a.dataset.sec === k));
-    $("#savebar").style.display = ["overview", "system"].includes(k) ? "none" : "";
+    $("#savebar").style.display = ["overview", "system", "autopilot"].includes(k) ? "none" : "";
   };
+  autopilotPane($("#ap-pane"));
   show(section);
   $$(".snav a, .crow").forEach((a) => (a.onclick = (e) => {
     e.preventDefault();

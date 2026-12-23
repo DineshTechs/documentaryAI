@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>Documentary Studio</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{--bg:var(--tg-theme-bg-color,#16130f);--bg2:var(--tg-theme-secondary-bg-color,#211c17);--text:var(--tg-theme-text-color,#efe7da);
+--hint:var(--tg-theme-hint-color,#9d927f);--link:var(--tg-theme-link-color,#e0a447);--btn:var(--tg-theme-button-color,#e0a447);--btnt:var(--tg-theme-button-text-color,#1b1611);
+--line:color-mix(in srgb,var(--hint) 25%,transparent);--ok:#5fb25a;--warn:#e0a447;--bad:#e2604b}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}
+main{padding:12px 12px 84px}h1{font-size:20px;margin:4px 0 12px}h2{font-size:16px;margin:16px 0 8px}
+.card{background:var(--bg2);border-radius:14px;padding:12px 14px;margin:0 0 10px}
+.row{display:flex;gap:8px;align-items:center}.grow{flex:1;min-width:0}.hint{color:var(--hint);font-size:13px}
+.title{font-weight:600;overflow:hidden;text-overflow:ellipsis}
+button,.btn{border:0;border-radius:10px;padding:9px 12px;background:color-mix(in srgb,var(--hint) 18%,transparent);color:var(--text);font:inherit;font-weight:600;cursor:pointer;text-decoration:none;display:inline-block}
+button.primary{background:var(--btn);color:var(--btnt)}button.danger{color:var(--bad)}button:disabled{opacity:.5}
+.btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.pill{font-size:12px;padding:2px 8px;border-radius:99px;background:color-mix(in srgb,var(--hint) 18%,transparent);white-space:nowrap}
+.pill.running{background:color-mix(in srgb,var(--warn) 25%,transparent)}.pill.awaiting_approval{background:color-mix(in srgb,var(--bad) 28%,transparent)}
+.pill.done{background:color-mix(in srgb,var(--ok) 28%,transparent)}
+input,select,textarea{width:100%;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:9px 10px;font:inherit}
+label{display:block;font-size:13px;color:var(--hint);margin:10px 0 4px}textarea{min-height:80px}
+.tabs{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--bg2);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+.tabs a{flex:1;text-align:center;padding:9px 0 10px;color:var(--hint);text-decoration:none;font-size:12px}.tabs a b{display:block;font-size:19px}
+.tabs a.on{color:var(--link)}
+.log{font-size:13px;max-height:280px;overflow:auto}.log div{padding:4px 0;border-bottom:1px solid var(--line)}
+.md p{margin:6px 0}.md ul{padding-left:18px;margin:6px 0}
+.thumbs{display:flex;gap:6px;overflow-x:auto;margin-top:8px}.thumbs img{height:90px;border-radius:8px}
+video{width:100%;border-radius:12px;background:#000;margin-top:8px}
+.days{display:flex;gap:4px}.days label{flex:1;margin:0;text-align:center;padding:7px 0;border-radius:8px;background:var(--bg);border:1px solid var(--line);color:var(--text);font-size:13px}
+.days input{display:none}.days label.on{background:var(--btn);color:var(--btnt);border-color:var(--btn)}
+.switch{display:flex;align-items:center;justify-content:space-between}
+.empty{color:var(--hint);text-align:center;padding:30px 10px}.err{color:var(--bad)}
+.spin{display:inline-block;width:14px;height:14px;border:2px solid var(--hint);border-top-color:transparent;border-radius:50%;animation:s 1s linear infinite;vertical-align:-2px}
+@keyframes s{to{transform:rotate(360deg)}}
+</style></head>
+<body><main id="m"><div class="empty"><span class="spin"></span> Opening Studio…</div></main>
+<nav class="tabs" id="tabs" style="display:none">
+  <a href="#films" data-t="films"><b>🎞</b>Films</a><a href="#new" data-t="new"><b>＋</b>New</a>
+  <a href="#ideas" data-t="ideas"><b>🔥</b>Ideas</a><a href="#autopilot" data-t="autopilot"><b>🤖</b>Autopilot</a>
+</nav>
+<script>
+"use strict";
+const TG = window.Telegram && window.Telegram.WebApp;
+let TOKEN = "";
+const $ = (s, el = document) => el.querySelector(s), $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const md = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").split(/\n{2,}/).map((p) => /^\s*[-•] /m.test(p) ? `<ul>${p.split(/\n/).map((l) => `<li>${l.replace(/^\s*[-•] /, "")}</li>`).join("")}</ul>` : `<p>${p.replace(/\n/g, "<br>")}</p>`).join("");
+const raw = (pid, f) => `/api/projects/${pid}/raw?path=${encodeURIComponent(f)}&st=${encodeURIComponent(TOKEN)}`;
+async function api(url, opts = {}) {
+  const r = await fetch(url, { method: opts.method || "GET", headers: { "content-type": "application/json", "x-session": TOKEN }, body: opts.body ? JSON.stringify(opts.body) : undefined });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+  return j;
+}
+const haptic = (k = "light") => { try { TG.HapticFeedback.impactOccurred(k); } catch (_) {} };
+const toast = (t) => { try { TG.showAlert(t); } catch (_) { alert(t); } };
+async function act(btn, fn) { const t = btn && btn.textContent; if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spin"></span>'; } try { await fn(); haptic(); } catch (e) { toast(e.message); } finally { if (btn && btn.isConnected) { btn.disabled = false; btn.textContent = t; } } }
+const STATUS = { running: "working", awaiting_approval: "needs you", idle: "stopped", done: "done", error: "error" };
+const ago = (t) => { const s = Date.now() / 1000 - t; return s < 90 ? "now" : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 129600 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} d ago`; };
+
+// ---------------- screens
+let timer = null;
+async function route() {
+  clearTimeout(timer);
+  const h = location.hash.replace(/^#/, "") || "films";
+  const [name, arg] = h.split("/");
+  $$("#tabs a").forEach((a) => a.classList.toggle("on", a.dataset.t === name || (name === "film" && a.dataset.t === "films")));
+  try { TG.BackButton[name === "film" ? "show" : "hide"](); } catch (_) {}
+  const m = $("#m");
+  try {
+    if (name === "film") await film(m, +arg);
+    else if (name === "new") newFilm(m);
+    else if (name === "ideas") await ideas(m);
+    else if (name === "autopilot") await autopilot(m);
+    else await films(m);
+  } catch (e) { m.innerHTML = `<div class="empty err">${esc(e.message)}</div>`; }
+}
+
+async function films(m) {
+  const [list, ap] = await Promise.all([api("/api/projects"), api("/api/autopilot").catch(() => null)]);
+  const need = list.filter((p) => p.status === "awaiting_approval");
+  const card = (p) => `<a class="card row" style="color:inherit;text-decoration:none" href="#film/${p.id}">
+    <div class="grow"><div class="title">${esc(p.title)}</div><div class="hint">#${p.id} · ${esc(p.stage || "")}${p.autopilot ? " · 🤖" : ""}${p.youtube && p.youtube.youtube_id ? " · ▶ on YouTube" : ""}</div></div>
+    <span class="pill ${esc(p.status)}">${esc(STATUS[p.status] || p.status)}</span></a>`;
+  m.innerHTML = `<h1>Studio</h1>
+    ${ap ? `<a class="card row" href="#autopilot" style="color:inherit;text-decoration:none"><div class="grow"><b>🤖 Autopilot ${ap.settings.enabled ? "on" : "off"}</b>
+      <div class="hint">${ap.settings.enabled && ap.next ? `Next film ${esc(ap.next.slot)}` : "Make films on a schedule"}</div></div><span class="pill ${ap.settings.enabled ? "done" : ""}">${ap.settings.enabled ? "ON" : "OFF"}</span></a>` : ""}
+    ${need.length ? `<h2>Needs you</h2>${need.map(card).join("")}` : ""}
+    <h2>Films</h2>${list.filter((p) => p.status !== "awaiting_approval").slice(0, 30).map(card).join("") || '<div class="empty">No films yet. Tap ＋ New.</div>'}`;
+  timer = setTimeout(route, 15000);
+}
+
+async function film(m, pid) {
+  const [p, ev, files] = await Promise.all([api(`/api/projects/${pid}`), api(`/api/projects/${pid}/events?after=0`), api(`/api/projects/${pid}/files`).catch(() => [])]);
+  const list = (files.files || files || []).map((f) => f.path || f);
+  const evs = (ev.events || []).filter((e) => ["system", "user", "approval", "stage", "error", "done", "assistant", "waiting"].includes(e.kind)).slice(-15).reverse();
+  const final = p.final_video, prev = final && list.includes(final.replace(/\.mp4$/i, "") + ".preview.mp4") ? final.replace(/\.mp4$/i, "") + ".preview.mp4" : final;
+  const pend = p.pending;
+  const imgs = pend ? (pend.files || []).filter((f) => /\.(png|jpe?g|webp)$/i.test(f)) : [];
+  m.innerHTML = `<h1>${esc(p.title)}</h1>
+    <div class="row hint" style="margin:-6px 0 10px"><span class="pill ${esc(p.status)}">${esc(STATUS[p.status] || p.status)}</span><span>#${p.id} · ${esc(p.stage || "")}${p.autopilot ? " · 🤖 autopilot" : ""}</span></div>
+    ${pend ? `<div class="card"><b>✋ ${esc(pend.title)}</b><div class="md">${md(pend.summary || "")}</div>
+      ${imgs.length ? `<div class="thumbs">${imgs.map((f) => `<img src="${raw(pid, f)}" loading="lazy">`).join("")}</div>` : ""}
+      ${pend.kind === "pictures" ? `<p class="hint">To replace pictures, open the Pictures tab in the full app.</p>` : ""}
+      <div class="btns"><button class="primary" id="ok">✓ Approve</button><button id="chg">✎ Request changes</button>${pend.kind === "pictures" ? '<button id="pics">🖼 Pictures</button>' : ""}</div>
+      <div id="chgbox" style="display:none"><textarea id="fb" placeholder="What should change?"></textarea><div class="btns"><button class="primary" id="send">Send</button></div></div></div>` : ""}
+    ${p.running ? `<div class="card"><span class="spin"></span> ${esc((ev.live && ev.live.current) || "Working…")}</div>` : ""}
+    <div class="card"><div class="btns" style="margin:0">
+      ${!p.running && p.status !== "awaiting_approval" && p.stage !== "done" ? '<button class="primary" id="go">▶ Resume</button>' : ""}
+      ${p.running ? '<button class="danger" id="stop">■ Stop</button>' : ""}
+      <button id="msg">💬 Message agent</button>
+      ${final && p.stage === "done" ? '<button id="yt">⬆ YouTube</button>' : ""}
+      <button id="full">🖥 Full app</button></div>
+      <div id="msgbox" style="display:none"><textarea id="mt" placeholder="e.g. make the intro shorter"></textarea><div class="btns"><button class="primary" id="msend">Send</button></div></div></div>
+    ${prev ? `<div class="card"><b>🎬 Film</b><video controls preload="metadata" playsinline src="${raw(pid, prev)}"></video></div>` : ""}
+    <h2>Activity</h2><div class="card log">${evs.map((e) => `<div><span class="hint">${ago(e.created)}</span> ${esc(String(e.text).slice(0, 260))}</div>`).join("") || '<div class="hint">Nothing yet.</div>'}</div>`;
+  const on = (id, fn) => { const b = $("#" + id); if (b) b.onclick = () => act(b, fn); };
+  on("ok", async () => { await api(`/api/projects/${pid}/approve`, { method: "POST", body: { approved: true } }); route(); });
+  if ($("#chg")) $("#chg").onclick = () => { $("#chgbox").style.display = ""; $("#fb").focus(); };
+  on("send", async () => { const t = $("#fb").value.trim(); if (!t) throw new Error("Write what should change"); await api(`/api/projects/${pid}/approve`, { method: "POST", body: { approved: false, feedback: t } }); route(); });
+  if ($("#pics")) $("#pics").onclick = () => openFull(`#/films/${pid}?tab=pictures`);
+  on("go", async () => { await api(`/api/projects/${pid}/start`, { method: "POST" }); route(); });
+  on("stop", async () => { await api(`/api/projects/${pid}/stop`, { method: "POST" }); route(); });
+  if ($("#msg")) $("#msg").onclick = () => { $("#msgbox").style.display = ""; $("#mt").focus(); };
+  on("msend", async () => { const t = $("#mt").value.trim(); if (!t) throw new Error("Write a message"); await api(`/api/projects/${pid}/message`, { method: "POST", body: { text: t } }); route(); });
+  on("yt", async () => { await api(`/api/projects/${pid}/youtube-upload`, { method: "POST" }); toast("Uploading to YouTube. Telegram tells you when it's done."); });
+  if ($("#full")) $("#full").onclick = () => openFull(`#/films/${pid}`);
+  timer = setTimeout(route, p.running ? 8000 : 20000);
+}
+const openFull = (hash) => { const u = `${location.origin}/login${hash}`; try { TG.openLink(u); } catch (_) { location.href = u; } };
+
+function newFilm(m) {
+  m.innerHTML = `<h1>New film</h1><div class="card">
+    <label>Title</label><input id="t" placeholder="e.g. How the Moon was formed">
+    <label>Topic / angle (optional)</label><textarea id="tp" placeholder="What should the film explain?"></textarea>
+    <label>Format</label><select id="fmt"><option value="480">Documentary · 8 min</option><option value="600">Documentary · 10 min</option><option value="300">Documentary · 5 min</option><option value="short">YouTube Short · 60 s</option></select>
+    <div class="btns"><button class="primary" id="mk">🎬 Make film</button></div></div>`;
+  $("#mk").onclick = () => act($("#mk"), async () => {
+    const title = $("#t").value.trim(); if (!title) throw new Error("Give it a title");
+    const short = $("#fmt").value === "short";
+    const p = await api("/api/projects", { method: "POST", body: { title, topic: $("#tp").value.trim() || title, duration_s: short ? 60 : +$("#fmt").value, aspect: short ? "9:16" : "16:9", autostart: true } });
+    location.hash = `#film/${p.id}`;
+  });
+}
+
+async function ideas(m) {
+  let d = await api("/api/trends?cached=1").catch(() => null);
+  const draw = () => {
+    m.innerHTML = `<h1>Trending ideas</h1><div class="card"><div class="row"><input id="th" class="grow" placeholder="Theme (optional), e.g. space"><button class="primary" id="find">Find</button></div>
+      <div class="hint" style="margin-top:6px">${d && d.at ? `From ${ago(d.at / 1000)}${d.theme ? ` · “${esc(d.theme)}”` : ""}` : "Google Trends, Wikipedia and YouTube, turned into documentary ideas."}</div></div>
+      ${(d && d.ideas || []).map((i, k) => `<div class="card"><div class="row"><b class="grow">${esc(i.title)}</b><span class="pill">${i.score}/10</span></div>
+        <div class="hint">${esc(i.topic || "")}</div>${i.why_now ? `<div class="hint">⏰ ${esc(i.why_now)}</div>` : ""}
+        <div class="btns"><button class="primary" data-mk="${k}">🎬 Make film</button><button data-sv="${k}">＋ Save idea</button></div></div>`).join("") || '<div class="empty">Tap Find to look at today\'s trends (about a minute).</div>'}`;
+    if (d && d.theme) $("#th").value = d.theme;
+    $("#find").onclick = () => act($("#find"), async () => { d = await api(`/api/trends?geo=IN&lang=en&q=${encodeURIComponent($("#th").value.trim())}&refresh=1`); draw(); });
+    const notes = (i) => [i.topic, i.why_now && `Why now: ${i.why_now}`, i.hook && `Hook idea (write it in the film's language): ${i.hook}`, i.visuals && `Visuals: ${i.visuals}`].filter(Boolean).join("\n");
+    $$("[data-mk]").forEach((b) => (b.onclick = () => act(b, async () => { const i = d.ideas[+b.dataset.mk]; const p = await api("/api/projects", { method: "POST", body: { title: i.title, topic: notes(i), autostart: true } }); location.hash = `#film/${p.id}`; })));
+    $$("[data-sv]").forEach((b) => (b.onclick = () => act(b, async () => { const i = d.ideas[+b.dataset.sv]; await api("/api/ideas", { method: "POST", body: { title: i.title, notes: notes(i) } }); b.textContent = "✓ Saved"; })));
+  };
+  draw();
+}
+
+async function autopilot(m) {
+  const st = await api("/api/autopilot"), s = st.settings;
+  const D = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  m.innerHTML = `<h1>🤖 Autopilot</h1>
+    <div class="card"><div class="switch"><div><b>${s.enabled ? "On" : "Off"}</b><div class="hint">${s.enabled && st.next ? `Next film: ${esc(st.next.slot)} (${esc(st.tz)})` : "Makes, approves and uploads films on a schedule."}</div></div>
+      <button class="${s.enabled ? "" : "primary"}" id="tog">${s.enabled ? "Turn off" : "Turn on"}</button></div>
+      ${st.last_error ? `<div class="hint err" style="margin-top:8px">⚠️ ${esc(st.last_error.message)}</div>` : ""}
+      <div class="btns"><button id="run">🎬 Make one now</button></div></div>
+    <div class="card"><b>Schedule</b>
+      <label>Days</label><div class="days">${[1, 2, 3, 4, 5, 6, 0].map((d) => `<label class="${s.days.includes(d) ? "on" : ""}"><input type="checkbox" value="${d}" ${s.days.includes(d) ? "checked" : ""}>${D[d][0]}${D[d][1]}</label>`).join("")}</div>
+      <label>Times (24 h, comma separated)</label><input id="times" value="${esc(s.times.join(", "))}" placeholder="10:00, 18:00">
+      <label>Films per day</label><input id="per" type="number" min="1" max="6" value="${s.per_day}">
+      <label>Time zone</label><input id="tz" value="${esc(s.tz || st.tz)}" placeholder="Asia/Kolkata"></div>
+    <div class="card"><b>Topics</b>
+      <label>Where topics come from</label><select id="src"><option value="both">My saved ideas first, then trends</option><option value="ideas">Only my saved ideas</option><option value="trends">Only today's trends</option></select>
+      <label>Theme for trends (optional)</label><input id="theme" value="${esc(s.theme)}" placeholder="e.g. Indian history, space, AI">
+      <label>Format</label><select id="fmt"><option value="480">Documentary · 8 min</option><option value="600">Documentary · 10 min</option><option value="300">Documentary · 5 min</option><option value="short">YouTube Short · 60 s</option></select></div>
+    <div class="card"><b>Approvals & publishing</b>
+      <label>Approvals</label><select id="apr"><option value="auto">Approve everything automatically</option><option value="story">I approve the story (auto after a few hours)</option></select>
+      <label>Approve the story by itself after (hours)</label><input id="wait" type="number" min="1" max="48" value="${s.story_wait_h}">
+      <label>Upload to YouTube when finished</label><select id="up"><option value="private">Yes, as private (I publish it)</option><option value="unlisted">Yes, unlisted</option><option value="public">Yes, public</option><option value="off">No, I upload myself</option></select>
+      <div class="btns"><button class="primary" id="save">Save</button></div></div>
+    <h2>Recent autopilot films</h2>${st.runs.map((r) => `<a class="card row" style="color:inherit;text-decoration:none" href="#film/${r.pid}"><div class="grow"><div class="title">${esc(r.title)}</div><div class="hint">${esc(r.why === "manual" ? "Make one now" : r.why)}</div></div><span class="pill ${esc(r.status)}">${esc(STATUS[r.status] || r.status)}</span></a>`).join("") || '<div class="hint">None yet.</div>'}`;
+  $("#src").value = s.source; $("#apr").value = s.approve; $("#up").value = s.upload; $("#fmt").value = s.aspect === "9:16" ? "short" : String(s.duration_s);
+  if (![...$("#fmt").options].some((o) => o.value === $("#fmt").value)) $("#fmt").value = "480";
+  $$(".days label").forEach((l) => (l.onclick = (e) => { e.preventDefault(); const c = l.querySelector("input"); c.checked = !c.checked; l.classList.toggle("on", c.checked); }));
+  const body = () => { const short = $("#fmt").value === "short"; return { days: $$(".days input").filter((c) => c.checked).map((c) => +c.value), times: $("#times").value, per_day: +$("#per").value, tz: $("#tz").value.trim(),
+    source: $("#src").value, theme: $("#theme").value.trim(), duration_s: short ? 60 : +$("#fmt").value, aspect: short ? "9:16" : "16:9", approve: $("#apr").value, story_wait_h: +$("#wait").value, upload: $("#up").value }; };
+  $("#save").onclick = () => act($("#save"), async () => { await api("/api/autopilot", { method: "PUT", body: body() }); toast("Saved"); route(); });
+  $("#tog").onclick = () => act($("#tog"), async () => { await api("/api/autopilot", { method: "PUT", body: { ...body(), enabled: !s.enabled } }); route(); });
+  $("#run").onclick = () => act($("#run"), async () => { const p = await api("/api/autopilot/run", { method: "POST" }); location.hash = `#film/${p.id}`; });
+}
+
+// ---------------- start: sign in with Telegram, then show the films
+(async () => {
+  try {
+    if (TG) { TG.ready(); TG.expand(); try { TG.BackButton.onClick(() => history.back()); } catch (_) {} }
+    if (!TG || !TG.initData) throw new Error("Open this page from the Telegram bot (menu button or /app).");
+    const r = await fetch("/api/tg/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ initData: TG.initData }) });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || "Sign-in failed");
+    TOKEN = j.token;
+    $("#tabs").style.display = "";
+    // Telegram puts its sign-in data in the address after "#": start from our own screen (?film=5 opens that film)
+    const want = new URLSearchParams(location.search).get("film");
+    location.hash = want && /^\d+$/.test(want) ? `#film/${want}` : "#films";
+    window.addEventListener("hashchange", route);
+    route();
+  } catch (e) { $("#m").innerHTML = `<div class="empty"><b>Documentary Studio</b><p class="err">${esc(e.message)}</p></div>`; }
+})();
+</script></body></html>

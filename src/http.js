@@ -86,6 +86,12 @@ async function multipart(req, limit = 400 * 1024 * 1024) {
 
 // ---------------------------------------------------------------- signed cookies
 const sign = (v) => crypto.createHmac('sha256', config.SECRET_KEY).update(v).digest('base64url');
+// the same signed value as a session cookie, for places where cookies don't work (Telegram Mini App on web/desktop)
+function signToken(data, maxAge = 60 * 60 * 24 * 7) {
+  const val = Buffer.from(JSON.stringify({ ...data, exp: Date.now() / 1000 + maxAge })).toString('base64url');
+  return `${val}.${sign(val)}`;
+}
+function readToken(token) { return token ? readCookie({ headers: { cookie: `t=${encodeURIComponent(token)}` } }, 't') : null; }
 function readCookie(req, name) {
   const raw = (req.headers.cookie || '').split(';').map((s) => s.trim()).find((s) => s.startsWith(name + '='));
   if (!raw) return null;
@@ -150,4 +156,4 @@ function sendFile(req, res, file, { download = false, cache = false } = {}) {
   pipe({});
 }
 
-module.exports = { Router, HttpError, jsonBody, multipart, readCookie, cookieHeader, json, send, sendFile, mimeOf, PIECE };
+module.exports = { signToken, readToken, Router, HttpError, jsonBody, multipart, readCookie, cookieHeader, json, send, sendFile, mimeOf, PIECE };

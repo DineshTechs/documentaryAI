@@ -24,7 +24,9 @@ const r = new Router();
 const SESSION = 'ds_session';
 
 
-const loggedIn = (req) => !config.APP_PASSWORD || (readCookie(req, SESSION) || {}).ok === true;
+const loggedIn = (req) => !config.APP_PASSWORD || (readCookie(req, SESSION) || {}).ok === true
+  || (httpTok(req) || {}).ok === true; // Telegram Mini App: signed token in a header (cookies can be blocked in Telegram's web/desktop apps)
+function httpTok(req) { return require('./http').readToken(String(req.headers['x-session'] || (req.query && req.query.st) || '')); }
 const projectOr404 = (id) => { const p = store.getProject(id); if (!p) throw new HttpError(404, 'Film not found'); return p; };
 const root = (p) => agent.projectRoot(p);
 
@@ -55,6 +57,19 @@ r.get('/', (req, res) => (loggedIn(req) ? sendFile(req, res, path.join(STATIC, '
 for (const u of ['/login', '/app']) r.get(u, (req, res) => sendFile(req, res, path.join(STATIC, 'index.html')));
 for (const u of ['/privacy', '/privacy-policy']) r.get(u, (req, res) => htmlPage(res, legal.privacy(req.headers.host)));
 for (const u of ['/terms', '/terms-of-service', '/tos']) r.get(u, (req, res) => htmlPage(res, legal.terms(req.headers.host)));
+// ---------------------------------------------------------------- Telegram Mini App + autopilot
+r.get('/tg', (req, res) => sendFile(req, res, path.join(STATIC, 'tg.html')));
+r.post('/api/tg/login', async (req, res) => {
+  const { initData = '' } = await jsonBody(req);
+  const user = telegram.verifyWebApp(String(initData));
+  if (!user) return json(res, { error: 'Not allowed. Pair this Telegram account with the bot first (Settings → Telegram), then open the app from the bot.' }, 403);
+  json(res, { ok: true, token: require('./http').signToken({ ok: true, tg: user.id }), name: user.first_name || '' }, 200, { 'set-cookie': cookieHeader(req, SESSION, { ok: true, tg: user.id }) });
+});
+const autopilot = require('./autopilot');
+r.get('/api/autopilot', (req, res) => json(res, autopilot.status()));
+r.put('/api/autopilot', async (req, res) => { try { json(res, autopilot.save(await jsonBody(req))); } catch (e) { throw new HttpError(400, e.message); } });
+r.post('/api/autopilot/run', async (req, res) => { try { const p = await autopilot.runNow('manual'); json(res, { id: p.id, title: p.title }); } catch (e) { throw new HttpError(400, e.message); } });
+
 r.get('/api/health', (req, res) => json(res, { ok: true, app: 'documentary-studio', logged_in: loggedIn(req), commit: COMMIT, started: STARTED, piece_kb: (loadPiece(), 0) || Math.round(httpLib.PIECE.bytes / 1024) }));
 // test how big a response the hosting lets through: /api/health/bytes?kb=2048 (plain text, max 32 MB)
 r.get('/api/health/bytes', (req, res) => {
@@ -585,7 +600,7 @@ async function handle(req, res) {
       if (!f.startsWith(STATIC + path.sep)) throw new HttpError(403, 'Forbidden');
       return sendFile(req, res, f, { cache: false });
     }
-    const open = ['/api/login', '/api/health', '/api/health/bytes'];
+    const open = ['/api/login', '/api/health', '/api/health/bytes', '/api/tg/login'];
     const isOpen = open.includes(pathname) || pathname.startsWith('/telegram/webhook/');
     if ((pathname.startsWith('/api/') || pathname.startsWith('/oauth/')) && !isOpen && !loggedIn(req)) {
       return json(res, { error: 'Not logged in' }, 401);
@@ -630,10 +645,11 @@ function listen(port = config.PORT, host = config.HOST) {
   // background: fonts, Telegram bot
   require('./renderer/fonts').downloadFonts(config.FONTS_DIR, (m) => console.log(m)).catch(() => {});
   telegram.start();
+  autopilot.start();
   // Keep-alive: shared hosting (cPanel/Passenger) stops apps that get no web requests. While films are being
   // made or uploaded, the app visits itself once a minute so long renders are not cut off.
   setInterval(() => {
-    const busy = store.projects().some((p) => agent.isRunning(p.id)) || store.allMeta().some((m) => m.upload_status && !/^(done|error)/.test(m.upload_status));
+    const busy = autopilot.settings().enabled || store.projects().some((p) => agent.isRunning(p.id)) || store.allMeta().some((m) => m.upload_status && !/^(done|error)/.test(m.upload_status));
     if (busy) fetch(`${youtube.publicUrl()}/api/health?keepalive=1`, { signal: AbortSignal.timeout(20000) }).catch(() => {});
   }, 60000).unref();
   }

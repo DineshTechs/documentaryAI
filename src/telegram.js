@@ -31,7 +31,7 @@ const COMMANDS = [
   ['upload', 'Upload to YouTube'], ['ideas', 'Idea board'], ['idea', 'Add idea: /idea Title | notes'],
   ['brainstorm', 'AI ideas: /brainstorm theme'], ['makefilm', 'Film from idea: /makefilm 5'],
   ['plan', 'Release date: /plan 5 2026-12-10'], ['calendar', 'Upcoming releases'],
-  ['model', 'Show/set model: /model anthropic claude-opus-5-5'], ['models', 'Configured AI providers'], ['fixvisuals', 'Match pictures to every line, re-render'], ['explain', 'Expand into a fuller explainer'], ['link', 'Web app address (tunnel)'], ['help', 'All commands'],
+  ['model', 'Show/set model: /model anthropic claude-opus-5-5'], ['models', 'Configured AI providers'], ['fixvisuals', 'Match pictures to every line, re-render'], ['explain', 'Expand into a fuller explainer'], ['link', 'Web app address (tunnel)'], ['app', 'Open the Studio app inside Telegram'], ['autopilot', 'Autopilot: status · on · off · run'], ['help', 'All commands'],
 ];
 
 const HELP = `<b>Documentary Studio bot</b>
@@ -64,7 +64,11 @@ Send a photo with caption <code>thumbnail</code> → YouTube thumbnail.
 /models · /model (show) · /model openai gpt-x (active film) · /model default anthropic claude-sonnet-5-5
 
 <b>Web app</b>
-/link: the web app's address when it runs on your PC with start_tunnel.bat`;
+/link: the web app's address when it runs on your PC with start_tunnel.bat
+/app: open the Studio inside Telegram (also the menu button)
+
+<b>Autopilot</b>
+/autopilot (status) · /autopilot on · /autopilot off · /autopilot run`;
 
 // ---------------------------------------------------------------- API client
 class TG {
@@ -328,6 +332,47 @@ H.say = async (c, a) => {
   const res = agent.sendUserMessage(pid, text.trim());
   await send(c, `📨 Sent to #${pid}: ${e(res)}${wasPending ? ' (treated as a change request for the pending approval)' : ''}`);
 };
+// ---------------------------------------------------------------- Mini App + autopilot
+const miniUrl = (pid) => { const base = youtube.publicUrl(); return base.startsWith('https://') ? `${base}/tg${pid ? `?film=${pid}` : ''}` : null; };
+const miniBtn = (label, pid) => { const u = miniUrl(pid); return u ? { text: label, web_app: { url: u } } : null; };
+H.app = async (c) => {
+  const b = miniBtn('📱 Open Studio');
+  if (!b) return send(c, 'The Mini App needs the app on an https address (your server, or start_tunnel.bat on the PC).');
+  await send(c, 'Open the Studio inside Telegram:', { inline_keyboard: [[b]] });
+};
+H.autopilot = async (c, a) => {
+  const ap = require('./autopilot');
+  const arg = a.trim().toLowerCase();
+  if (arg === 'on' || arg === 'off') ap.save({ enabled: arg === 'on' });
+  if (arg === 'run') { const p = await ap.runNow('manual'); return send(c, `🤖 Autopilot started <b>#${p.id} ${e(p.title)}</b>. I'll keep you posted.`, kb([btn('📋 Film', `f:${p.id}`)], miniBtn('📱 Open in Studio', p.id) ? [miniBtn('📱 Open in Studio', p.id)] : appLinkRow(p.id))); }
+  const st = ap.status(), s = st.settings;
+  const runs = st.runs.slice(0, 5).map((r) => `#${r.pid} ${e(r.title)} · ${e(r.status)}`).join('\n') || '—';
+  await send(c, `🤖 <b>Autopilot ${s.enabled ? 'ON' : 'OFF'}</b>
+${s.enabled && st.next ? `Next film: ${e(st.next.slot)} (${e(st.tz)})` : ''}
+Times: ${e(s.times.join(', '))} · ${s.per_day}/day · topics: ${e(s.source)}${s.theme ? ` (“${e(s.theme)}”)` : ''}
+Approvals: ${s.approve === 'story' ? `you approve the story (auto after ${s.story_wait_h} h)` : 'automatic'} · YouTube: ${e(s.upload)}
+${st.last_error ? `⚠️ ${e(st.last_error.message)}\n` : ''}
+<b>Recent</b>
+${runs}`, kb([btn(s.enabled ? '⏸ Turn off' : '▶ Turn on', `ap0:${s.enabled ? 'off' : 'on'}`), btn('🎬 Make one now', 'ap0:run')], miniBtn('⚙ Settings', null) ? [miniBtn('⚙ Settings in the app', null)] : null));
+};
+// Telegram Mini App sign-in: initData signed by Telegram with the bot token (https://core.telegram.org/bots/webapps)
+function verifyWebApp(initData, maxAgeS = 24 * 3600) {
+  const tok = String(cfg().bot_token || '').trim();
+  if (!tok || !initData) return null;
+  const params = new URLSearchParams(initData);
+  const hash = params.get('hash');
+  if (!hash) return null;
+  params.delete('hash');
+  const check = [...params.entries()].map(([k, v]) => `${k}=${v}`).sort().join('\n');
+  const secret = crypto.createHmac('sha256', 'WebAppData').update(tok).digest();
+  const good = crypto.createHmac('sha256', secret).update(check).digest('hex');
+  if (good.length !== hash.length || !crypto.timingSafeEqual(Buffer.from(good), Buffer.from(hash))) return null;
+  if (Date.now() / 1000 - Number(params.get('auth_date') || 0) > maxAgeS) return null;
+  let user = null; try { user = JSON.parse(params.get('user') || 'null'); } catch (_) { /* */ }
+  if (!user || !allowedIds().includes(Number(user.id))) return null; // only people paired with the bot
+  return user;
+}
+
 H.resume = async (c, a) => { const pid = resolvePid(c, a.trim() || null); await send(c, `▶ #${pid}: ${e(services.startOrResume(pid))}`); };
 // One-tap improvements for a film (also on finished films)
 const IMPROVE_TXT = {
@@ -550,6 +595,7 @@ async function handleCallback(q) {
   const [kind, a1, a2] = String(q.data || '').split(':');
   try {
     if (kind === 'mk') return await H.makefilm(chat, a1);
+    if (kind === 'ap0') return await H.autopilot(chat, a1);
     const pid = parseInt(a1, 10);
     if (!store.getProject(pid)) return send(chat, 'That film no longer exists.');
     const map = {
@@ -577,7 +623,7 @@ async function notifyEvent(ev) {
     try {
       if (ev.kind === 'approval') {
         await send(chat, `✋ <b>${line}: needs your approval</b>\n\n<b>${e(meta.title)}</b>\n\n${mdToHtml(meta.summary)}\n\nReply with a message to request changes, or tap a button.`,
-          kb([btn('✓ Approve & continue', `ap:${pid}:y`), btn('✎ Request changes', `ap:${pid}:n`)], appLinkRow(pid, meta.kind === 'pictures' ? 'pictures' : null)));
+          kb([btn('✓ Approve & continue', `ap:${pid}:y`), btn('✎ Request changes', `ap:${pid}:n`)], miniBtn('📱 Open in Studio', pid) ? [miniBtn('📱 Open in Studio', pid)] : appLinkRow(pid, meta.kind === 'pictures' ? 'pictures' : null)));
         const files = (meta.files || []).slice(0, 12).map((rel) => { try { return agent.safePath(p, rel); } catch (_) { return null; } }).filter((f) => f && fs.existsSync(f) && fs.statSync(f).isFile());
         const imgs = files.filter((f) => /\.(png|jpe?g|webp)$/i.test(f));
         if (imgs.length) await sendImages(chat, imgs);
@@ -635,6 +681,8 @@ async function configure() {
     } else {
       await b.call('deleteWebhook', {});
     }
+    // the menu button next to the message box opens the Studio Mini App (needs https)
+    if (base.startsWith('https://')) await b.call('setChatMenuButton', { menu_button: { type: 'web_app', text: 'Studio', web_app: { url: `${base}/tg` } } }).catch(() => {});
     bot = b;
     Object.assign(STATUS, { running: true, username: me.username, error: null, mode, _key: key });
     if (mode === 'polling') { pollToken = tok; poll(tok); } else pollToken = null;
@@ -683,4 +731,4 @@ async function sendTest() {
   await broadcast('👋 Test message from Documentary Studio. Notifications are working.');
 }
 
-module.exports = { notifyEvent, start, configure, publicStatus, newPairCode, removeUser, sendTest, handleWebhook, handleUpdate, _set: (b) => { bot = b; }, STATUS, TG, zonedToUtc };
+module.exports = { verifyWebApp, notifyEvent, start, configure, publicStatus, newPairCode, removeUser, sendTest, handleWebhook, handleUpdate, _set: (b) => { bot = b; }, STATUS, TG, zonedToUtc };
