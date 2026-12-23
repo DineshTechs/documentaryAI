@@ -670,7 +670,7 @@ async function configure() {
   if (!c.enabled || !tok) { bot = null; pollToken = null; Object.assign(STATUS, { running: false, username: null, mode: null }); return; }
   const base = youtube.publicUrl();
   const mode = c.mode === 'polling' || !base.startsWith('https://') ? 'polling' : 'webhook';
-  const key = `${tok}|${mode}|${base}`;
+  const key = `${tok}|${mode}|${base}|${c.menu || 'commands'}`;
   if (STATUS.running && STATUS._key === key) return;
   try {
     const b = new TG(tok);
@@ -681,8 +681,10 @@ async function configure() {
     } else {
       await b.call('deleteWebhook', {});
     }
-    // the menu button next to the message box opens the Studio Mini App (needs https)
-    if (base.startsWith('https://')) await b.call('setChatMenuButton', { menu_button: { type: 'web_app', text: 'Studio', web_app: { url: `${base}/tg` } } }).catch(() => {});
+    // the button next to the message box: the list of commands (default), or the Studio Mini App (Settings → Telegram).
+    // Telegram allows only one of the two there; the Mini App is also on /app and on the approval messages.
+    const menuApp = c.menu === 'app' && base.startsWith('https://');
+    await b.call('setChatMenuButton', { menu_button: menuApp ? { type: 'web_app', text: 'Studio', web_app: { url: `${base}/tg` } } : { type: 'commands' } }).catch(() => {});
     // the bot's profile photo = the app's icon (once; again only if the icon file changes)
     try {
       const icon = path.join(__dirname, '..', 'static', 'bot-avatar.jpg');

@@ -114,7 +114,9 @@ function languageRules(lang) {
   if (/hindi|हिन्दी|हिंदी/i.test(lang)) return `- Narration: simple, spoken Hindi (not formal/Sanskritised), written in Devanagari. Keep well-known English
   names and terms (Wright brothers, airplane) as people say them, in Devanagari (राइट ब्रदर्स) or English letters.
 - On-screen text (titles, labels, stamps, notes): Hindi in Devanagari; dates and numbers in digits.
-- Write numbers as digits (1903, 12 सेकंड) so the voice reads them correctly. Research can be in English.`;
+- Write numbers as digits (1903, 12 सेकंड) so the voice reads them correctly. Research can be in English.
+- Never write a Hindi word in English letters ("फ़र्क़", not "fark") and never mix scripts inside one word ("लोककथाओं",
+  not "Folkकथाओं"): the voice mispronounces both. English words stay whole (AI, Wright brothers).`;
   return `- Narration and on-screen text in ${lang}.`;
 }
 
@@ -490,14 +492,55 @@ async function prepareMessages(p, msgs) {
 // ---------------------------------------------------------------- tool execution
 // Before any render: every narration line must have usable audio. Retry the voice for the missing/cut-off lines;
 // if that still fails, stop (a video with silent parts is never rendered).
+// The voice a film uses now (main voice, or the backup it switched to) and the signature of a line made with a voice.
+function filmVoice(p) {
+  const t = tts.settings();
+  const order = tts.chain(t);
+  const keyOf = (prov) => `${prov}:${tts.voiceOf(prov, t)}`;
+  const prj = store.getProject(p.id) || p;
+  let active = order[0];
+  if (prj.tts_active && prj.tts_active.main === keyOf(order[0]) && order.includes(prj.tts_active.provider)) active = prj.tts_active.provider;
+  const sig = (l, prov) => require('crypto').createHash('sha1').update(`${keyOf(prov)}\n${l.text}`).digest('hex').slice(0, 16);
+  return { t, order, active, keyOf, sig, mode: t.fallback_mode === 'line' ? 'line' : 'film' };
+}
+// A voice made for another language reads Hindi (etc.) with the wrong pronunciation: say so once per film
+async function voiceLanguageCheck(p, prov, t) {
+  const lang = filmLanguage(p);
+  if (/english/i.test(lang) || (store.getProject(p.id) || {}).voice_lang_warned) return;
+  let info = '';
+  try {
+    if (prov === 'elevenlabs') { const v = (await tts.listVoices('elevenlabs')).find((x) => x.id === t.elevenlabs_voice); info = v ? `${v.name} ${v.info}` : ''; }
+    else if (prov === 'edge') info = tts.voiceOf('edge', t);
+    else if (prov === 'openai') info = 'openai english';
+  } catch (_) { return; }
+  const english = /\b(en|american|british|australian|english|en-US|en-GB)\b/i.test(info) && !/indian|hindi|hi-IN|\bhi\b/i.test(info);
+  const hindiLike = /hindi|हिन्दी|हिंदी|hinglish|bhojpuri|marathi/i.test(lang);
+  if (english && hindiLike) {
+    store.updateProject(p.id, { voice_lang_warned: true });
+    store.addEvent(p.id, 'error', `🎙 The narration voice (${(info || prov).slice(0, 80)}) is an English voice, but this film is in ${lang}: Hindi words will be pronounced wrongly. Choose a Hindi/Indian voice in Settings → Narration voice (AI Awaaz, Microsoft Edge Madhur or Swara, or an Indian voice you made yourself).`, { fatal: true });
+  }
+}
+
+// lines whose audio was made with another voice than the film's voice now (one narrator per film)
+function otherVoiceLines(p, root) {
+  const v = filmVoice(p);
+  if (v.mode !== 'film' || !tts.API_PROVIDERS.includes(v.active)) return [];
+  let meta = {}; try { meta = JSON.parse(fs.readFileSync(path.join(root, 'audio', '.tts.json'), 'utf8')); } catch (_) { return []; }
+  let film; try { film = JSON.parse(fs.readFileSync(path.join(root, 'film.json'), 'utf8')); } catch (_) { return []; }
+  return (film.narration || []).filter((l) => l && l.id && meta[l.id] && meta[l.id] !== v.sig(l, v.active)).map((l) => l.id);
+}
+
 async function ensureAudio(r, p, root) {
   const { buildTimeline } = require('./renderer/timeline');
   const tl = await buildTimeline(root).catch(() => null);
   if (!tl || tl.errors.length) return null; // the render reports those itself
   const missing = [...new Set([...(tl.missingAudio || []), ...(tl.clippedAudio || [])])];
-  if (!missing.length) return null;
-  store.addEvent(p.id, 'system', `${missing.length} line(s) have no usable audio (${missing.slice(0, 8).join(', ')}${missing.length > 8 ? '…' : ''}): making the voice again before rendering.`);
-  const res = await executeTool(r, p, 'tts_generate', { ids: missing, force: true }).catch((e) => ({ content: e.message }));
+  const other = otherVoiceLines(p, root).filter((id) => !missing.includes(id));
+  if (!missing.length && !other.length) return null;
+  if (missing.length) store.addEvent(p.id, 'system', `${missing.length} line(s) have no usable audio (${missing.slice(0, 8).join(', ')}${missing.length > 8 ? '…' : ''}): making the voice again before rendering.`);
+  if (other.length) store.addEvent(p.id, 'system', `🎙 ${other.length} line(s) were voiced by a different voice than the one this film uses now (${other.slice(0, 8).join(', ')}${other.length > 8 ? '…' : ''}): re-voicing them so the whole film has one narrator.`);
+  // no ids: tts_generate keeps the lines already in the film's voice and makes all the others again
+  const res = await executeTool(r, p, 'tts_generate', {}).catch((e) => ({ content: e.message }));
   const tl2 = await buildTimeline(root).catch(() => null);
   const still = tl2 ? [...new Set([...(tl2.missingAudio || []), ...(tl2.clippedAudio || [])])] : missing;
   if (!still.length) return null;
@@ -643,18 +686,15 @@ async function executeTool(r, p, name, a) {
       const film = readFilmJson(p);
       const lines = (film.narration || []).filter((l) => !a.ids || !a.ids.length || a.ids.includes(l.id));
       if (!lines.length) return { content: 'No matching narration lines in film.json.' };
-      const t = tts.settings();
-      // voices in priority order: the main one, then the backups ticked in Settings (only those that are set up)
-      const order = tts.chain(t);
-      const mode = t.fallback_mode === 'line' ? 'line' : 'film';
-      const keyOf = (prov) => `${prov}:${tts.voiceOf(prov, t)}`;
-      const prj0 = store.getProject(p.id);
+      // voices in priority order: the main one, then the backups ticked in Settings (only those that are set up);
       // a film keeps the voice it switched to (one narrator throughout), until the main voice in Settings changes
-      let active = order[0];
-      if (prj0.tts_active && prj0.tts_active.main === keyOf(order[0]) && order.includes(prj0.tts_active.provider)) active = prj0.tts_active.provider;
+      const fv = filmVoice(p);
+      const { t, order, mode, keyOf } = fv;
+      let { active } = fv;
+      await voiceLanguageCheck(p, order[0], t);
       const metaFile = path.join(projectRoot(p), 'audio', '.tts.json'); // app-owned, not written by the model
       let meta = {}; try { meta = JSON.parse(fs.readFileSync(metaFile, 'utf8')); } catch (_) {}
-      const sig = (l, prov) => require('crypto').createHash('sha1').update(`${keyOf(prov)}\n${l.text}`).digest('hex').slice(0, 16);
+      const { sig } = fv;
       const okSigs = (l) => (mode === 'film' ? [active] : order).map((prov) => sig(l, prov));
       const out = [];
       const words = (l) => (String(l.text || '').match(/[\p{L}\p{M}\p{N}]+/gu) || []).length;
@@ -1023,7 +1063,7 @@ function manualRender(pid, quality = 'final') {
   return true;
 }
 
-module.exports = {
+module.exports = { _otherVoiceLines: otherVoiceLines, _ensureAudio: ensureAudio,
   needsUser, progressReport,
   filmLanguage,
   manualRender,

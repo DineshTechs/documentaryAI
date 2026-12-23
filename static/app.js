@@ -1437,6 +1437,8 @@ async function viewSettings(section = "overview") {
       <div class="row">${field("tg-token", "Bot token", tg.bot_token, { type: "password", ph: "123456:ABC…" })}${combo("tg-tz", "Your timezone (for /schedule and /calendar)", tg.timezone || browserTz, { ph: "Asia/Kolkata" })}</div>
       <div class="row"><div><label for="tg-notify">Notifications</label><select id="tg-notify"><option value="important" ${tg.notify !== "all" ? "selected" : ""}>Important: approvals, questions, finished, uploads, and errors that need you to retry</option><option value="all" ${tg.notify === "all" ? "selected" : ""}>Everything the agent says</option></select></div>
         <div><label>&nbsp;</label><label class="check"><input type="checkbox" id="tg-on" ${tg.enabled ? "checked" : ""}> Enable bot</label></div></div>
+      <div class="row"><div><label for="tg-menu">Button next to the message box</label><select id="tg-menu"><option value="commands" ${tg.menu !== "app" ? "selected" : ""}>Menu: the list of commands</option><option value="app" ${tg.menu === "app" ? "selected" : ""}>Studio: opens the app inside Telegram</option></select>
+        <div class="hint">Telegram allows only one of the two there. The Studio app is always on /app and on the approval messages.</div></div></div>
       <div class="box" id="tg-status" style="margin-top:14px">Loading status…</div>
     </section>
 
@@ -1615,7 +1617,7 @@ async function viewSettings(section = "overview") {
         aiawaaz_key: $("#t-akey").value.trim(), aiawaaz_voice: $("#t-avoice").value.trim(), aiawaaz_options: $("#t-aopts").value.trim(), aiawaaz_enhance: $("#t-aenh").checked,
         edge_voice: $("#t-edvoice").value.trim(), edge_rate: $("#t-edrate").value.trim(),
         backups: $$("#t-blist [data-bk]").filter((c) => c.checked).map((c) => c.dataset.bk), fallback_mode: $("#t-bmode").value },
-      telegram: { bot_token: $("#tg-token").value.trim(), enabled: $("#tg-on").checked, timezone: $("#tg-tz").value.trim() || "UTC", notify: $("#tg-notify").value },
+      telegram: { bot_token: $("#tg-token").value.trim(), enabled: $("#tg-on").checked, timezone: $("#tg-tz").value.trim() || "UTC", notify: $("#tg-notify").value, menu: $("#tg-menu").value },
       search: { brave_key: $("#s-brave").value, pexels_key: $("#s-pexels").value.trim(), pixabay_key: $("#s-pixabay").value.trim() }, youtube: { client_id: $("#y-id").value.trim(), client_secret: $("#y-secret").value.trim() } };
   };
   const saveAll = async () => {
