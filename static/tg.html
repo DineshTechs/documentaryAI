@@ -181,14 +181,14 @@ async function autopilot(m) {
     <div class="card"><b>Approvals & publishing</b>
       <label>Approvals</label><select id="apr"><option value="auto">Approve everything automatically (AI checks each step first)</option><option value="story">I approve the story (auto after a few hours)</option></select>
       <label>Approve the story by itself after (hours)</label><input id="wait" type="number" min="1" max="48" value="${s.story_wait_h}">
-      <label>Upload to YouTube when finished</label><select id="up"><option value="private">Yes, as private (I publish it)</option><option value="unlisted">Yes, unlisted</option><option value="public">Yes, public</option><option value="off">No, I upload myself</option></select>
+      <label>Upload to YouTube when finished</label><select id="up"><option value="schedule">Yes, scheduled: goes public at the time below (one film a day)</option><option value="private">Yes, as private (I publish it)</option><option value="unlisted">Yes, unlisted</option><option value="public">Yes, public</option><option value="off">No, I upload myself</option></select><label>Publish time (scheduled)</label><input id="ptime" type="time">
       <div class="btns"><button class="primary" id="save">Save</button></div></div>
     <h2>Recent autopilot films</h2>${st.runs.map((r) => `<a class="card row" style="color:inherit;text-decoration:none" href="#film/${r.pid}"><div class="grow"><div class="title">${esc(r.title)}</div><div class="hint">${esc(r.why === "manual" ? "Make one now" : r.why)}</div></div><span class="pill ${esc(r.status)}">${esc(STATUS[r.status] || r.status)}</span></a>`).join("") || '<div class="hint">None yet.</div>'}`;
-  $("#src").value = s.source; $("#apr").value = s.approve; $("#up").value = s.upload; $("#fmt").value = s.aspect === "9:16" ? "short" : String(s.duration_s);
+  $("#src").value = s.source; $("#apr").value = s.approve; $("#up").value = s.upload; $("#ptime").value = s.publish_time || "18:30"; $("#fmt").value = s.aspect === "9:16" ? "short" : String(s.duration_s);
   if (![...$("#fmt").options].some((o) => o.value === $("#fmt").value)) $("#fmt").value = "480";
   $$(".days label").forEach((l) => (l.onclick = (e) => { e.preventDefault(); const c = l.querySelector("input"); c.checked = !c.checked; l.classList.toggle("on", c.checked); }));
   const body = () => { const short = $("#fmt").value === "short"; return { days: $$(".days input").filter((c) => c.checked).map((c) => +c.value), times: $("#times").value, per_day: +$("#per").value, tz: $("#tz").value.trim(),
-    source: $("#src").value, theme: $("#theme").value.trim(), duration_s: short ? 60 : +$("#fmt").value, aspect: short ? "9:16" : "16:9", approve: $("#apr").value, story_wait_h: +$("#wait").value, upload: $("#up").value }; };
+    source: $("#src").value, theme: $("#theme").value.trim(), duration_s: short ? 60 : +$("#fmt").value, aspect: short ? "9:16" : "16:9", approve: $("#apr").value, story_wait_h: +$("#wait").value, upload: $("#up").value, publish_time: $("#ptime").value || "18:30" }; };
   $("#save").onclick = () => act($("#save"), async () => { await api("/api/autopilot", { method: "PUT", body: body() }); toast("Saved"); route(); });
   $("#tog").onclick = () => act($("#tog"), async () => { await api("/api/autopilot", { method: "PUT", body: { ...body(), enabled: !s.enabled } }); route(); });
   $("#run").onclick = () => act($("#run"), async () => { const p = await api("/api/autopilot/run", { method: "POST" }); location.hash = `#film/${p.id}`; });

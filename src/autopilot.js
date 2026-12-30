@@ -15,7 +15,7 @@ const store = require('./store');
 const DEFAULTS = {
   enabled: false, days: [1, 2, 3, 4, 5, 6, 0], times: ['10:00'], tz: '', per_day: 1,
   source: 'both', theme: '', geo: 'IN', duration_s: 480, aspect: '16:9',
-  approve: 'auto', story_wait_h: 3, upload: 'private', resumes: 3,
+  approve: 'auto', story_wait_h: 3, upload: 'private', publish_time: '18:30', resumes: 3,
 };
 const settings = () => ({ ...DEFAULTS, ...(store.getSetting('autopilot', {}) || {}) });
 const state = () => store.getSetting('autopilot_state', {}) || {};
@@ -185,6 +185,21 @@ async function approveNow(pid, title) {
     agent.respondApproval(pid, true, `Approved by autopilot (${why}). Keep going on your own; do not ask for approvals you can decide yourself.`, true);
   } finally { reviewing.delete(pid); }
 }
+// "schedule": the next free evening at publish_time (today if there are 2+ hours left, else tomorrow), one film a day:
+// a day that already has a scheduled autopilot film is skipped
+function nextPublishSlot(s, pid, now = new Date()) {
+  const tz = tzOf(s);
+  const { zonedToUtc } = require('./telegram');
+  const taken = new Set(store.allMeta().filter((m) => m.publish_at && m.project_id !== pid && Date.parse(m.publish_at) > now.getTime())
+    .map((m) => new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(new Date(m.publish_at))));
+  for (let i = 0; i < 60; i++) {
+    const day = new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(new Date(now.getTime() + i * 86400e3));
+    const at = zonedToUtc(day, s.publish_time || '18:30', tz);
+    if (at.getTime() - now.getTime() < 2 * 3600e3 || taken.has(day)) continue;
+    return { at, day };
+  }
+  return null;
+}
 async function uploadNow(pid) {
   const youtube = require('./youtube'), agent = require('./agent');
   const p = store.getProject(pid);
@@ -192,7 +207,13 @@ async function uploadNow(pid) {
   if (m.youtube_id) return;
   await youtube.accessToken(); // throws when YouTube isn't connected
   const s = settings();
-  if (['private', 'unlisted', 'public'].includes(s.upload)) youtube.saveMeta(pid, { privacy: s.upload });
+  if (['private', 'unlisted', 'public'].includes(s.upload)) youtube.saveMeta(pid, { privacy: s.upload, publish_at: null });
+  let when = null;
+  if (s.upload === 'schedule') {
+    when = nextPublishSlot(s, pid);
+    if (when) youtube.saveMeta(pid, { privacy: 'private', publish_at: when.at.toISOString().replace(/\.\d{3}Z$/, 'Z') });
+    else youtube.saveMeta(pid, { privacy: 'private' });
+  }
   const root = agent.projectRoot(p);
   // SEO before publishing: title, description, tags, chapters, hashtags, second-language title (the upload repeats this
   // check), and a custom thumbnail, which you would otherwise pick by hand
@@ -208,7 +229,8 @@ async function uploadNow(pid) {
     const todo = after.checks.filter((c) => !c.ok).map((c) => c.msg).slice(0, 4);
     log(pid, `SEO checked before publishing: score ${after.score}/100 (was ${before.score} before the fixes)${todo.length ? `; still open: ${todo.join('; ')}` : ''}.`, { notify: true });
   } catch (e) { log(pid, `SEO check failed (${String(e.message).slice(0, 160)}); the upload fixes what it can.`, { minor: true }); }
-  if (youtube.startUpload(p, root)) log(pid, `uploading to YouTube as ${s.upload}.`);
+  const how = s.upload === 'schedule' ? (when ? `scheduled: it goes public on ${when.at.toLocaleString('en-IN', { timeZone: tzOf(s), dateStyle: 'medium', timeStyle: 'short' })}` : 'private (no free evening found to schedule it)') : `as ${s.upload}`;
+  if (youtube.startUpload(p, root)) log(pid, `uploading to YouTube ${how}.`, s.upload === 'schedule' ? { notify: true } : undefined);
 }
 
 // every minute: start a scheduled film, approve stories nobody answered, resume films that stopped
@@ -270,7 +292,8 @@ function save(b) {
   if (b.times != null) n.times = (Array.isArray(b.times) ? b.times : String(b.times).split(/[ ,]+/)).map((t) => String(t).trim()).filter((t) => /^\d{1,2}:\d{2}$/.test(t)).map((t) => t.padStart(5, '0')).slice(0, 6);
   if (b.tz != null) n.tz = String(b.tz).trim().slice(0, 60);
   for (const k of ['per_day', 'duration_s', 'story_wait_h', 'resumes']) if (b[k] != null && !Number.isNaN(+b[k])) n[k] = Math.max(k === 'resumes' ? 0 : 1, +b[k]);
-  for (const [k, ok] of [['source', ['both', 'ideas', 'trends']], ['approve', ['auto', 'story']], ['upload', ['off', 'private', 'unlisted', 'public']], ['aspect', ['16:9', '9:16']]]) if (ok.includes(b[k])) n[k] = b[k];
+  for (const [k, ok] of [['source', ['both', 'ideas', 'trends']], ['approve', ['auto', 'story']], ['upload', ['off', 'private', 'unlisted', 'public', 'schedule']], ['aspect', ['16:9', '9:16']]]) if (ok.includes(b[k])) n[k] = b[k];
+  if (b.publish_time != null && /^\d{1,2}:\d{2}$/.test(String(b.publish_time).trim())) n.publish_time = String(b.publish_time).trim().padStart(5, '0');
   for (const k of ['theme', 'geo']) if (b[k] != null) n[k] = String(b[k]).slice(0, k === 'geo' ? 2 : 120);
   if (n.tz) { try { new Intl.DateTimeFormat('en', { timeZone: n.tz }); } catch (_) { throw new Error(`Unknown time zone "${n.tz}" (e.g. Asia/Kolkata)`); } }
   store.setSetting('autopilot', n);
@@ -285,4 +308,4 @@ function start() {
   setInterval(() => tick().catch(() => {}), 60000).unref();
 }
 
-module.exports = { start, tick, runNow, status, save, settings, dueSlot, nextRun, onEvent, _uploadNow: uploadNow };
+module.exports = { nextPublishSlot, start, tick, runNow, status, save, settings, dueSlot, nextRun, onEvent, _uploadNow: uploadNow };
