@@ -6,7 +6,7 @@ const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const STAGES = ["story", "voice", "images", "scene", "review", "render", "done"];
 let LOOKS = { auto: "Auto (the AI picks per subject)" };
-const IDEA_COLS = [["idea", "Ideas"], ["research", "Research"], ["production", "In production"], ["scheduled", "Scheduled"], ["published", "Published"]];
+const IDEA_COLS = [["idea", "📋 Queue · autopilot order"], ["research", "🔍 Research (queued)"], ["production", "🎞 In production"], ["scheduled", "⏰ Ready / scheduled"], ["published", "✅ Published"]];
 let META = null;
 let pollTimer = null;
 
@@ -1031,17 +1031,20 @@ function tabDetails(el) {
 const CAL = { y: new Date().getFullYear(), m: new Date().getMonth() };
 
 async function viewIdeas() {
-  const main = shell("ideas", `<div class="top"><div class="grow"><h1>Ideas & calendar</h1><div class="sub">Plan your pipeline. Drag ideas between columns, set a release date, turn any idea into a film.</div></div>
+  const main = shell("ideas", `<div class="top"><div class="grow"><h1>Ideas & calendar</h1><div class="sub">Your topic pipeline: the <b>Queue</b> is what autopilot makes next, in order (drag to reorder). Cards move to the next column by themselves as their film is made, scheduled and published.</div></div>
     <button id="bs">✨ Brainstorm ideas</button><button class="primary" id="add">＋ Add idea</button></div>
+
+    <div class="kb-bar"><input id="kb-q" class="sm" placeholder="🔎 Search ideas" style="max-width:240px"><span class="grow"></span><span class="hint" id="kb-sum"></span><button class="sm" id="kb-tidy" title="Put every card in the right column and fix the queue order">🧹 Tidy up</button></div>
+    <div class="kanban" id="kb"></div><hr>
+    <div class="top" style="margin-bottom:12px"><h2 class="grow" id="cal-title" style="margin:0"></h2><button class="sm" id="cp">‹</button><button class="sm" id="ct">Today</button><button class="sm" id="cn">›</button></div>
+    <div class="cal" id="cal"></div>
+    <div class="cal-legend hint"><span class="evt plan">🤖 autopilot plan</span><span class="evt">📅 release date</span><span class="evt up">▶ YouTube scheduled</span><span class="evt pub">✓ published / finished</span> · double-click a day to plan an idea</div><hr>
     <section class="card trends"><div class="top" style="margin:0 0 8px"><div class="grow"><h2 style="margin:0">🔥 Trending now</h2><div class="hint">What people search and read today (Google Trends, Wikipedia, YouTube) and round anniversaries this week, turned into documentary ideas for your channel.</div></div></div>
       <div class="tr-ctl"><select id="tr-geo" class="sm">${[["IN", "India"], ["US", "United States"], ["GB", "United Kingdom"], ["CA", "Canada"], ["AU", "Australia"], ["PK", "Pakistan"], ["BD", "Bangladesh"], ["NP", "Nepal"], ["AE", "UAE"], ["SG", "Singapore"], ["DE", "Germany"], ["FR", "France"], ["JP", "Japan"], ["BR", "Brazil"]].map(([k, t]) => `<option value="${k}">${t}</option>`).join("")}</select>
         <select id="tr-lang" class="sm"><option value="en">Wikipedia: English</option><option value="hi">Wikipedia: Hindi</option></select>
         <input id="tr-q" class="sm" placeholder="Theme (optional): e.g. space, Indian history, geopolitics, crime">
         <button class="primary sm" id="tr-go">🔎 Find trending ideas</button></div>
-      <div id="tr-out"></div></section>
-    <div class="kanban" id="kb"></div><hr>
-    <div class="top" style="margin-bottom:12px"><h2 class="grow" id="cal-title" style="margin:0"></h2><button class="sm" id="cp">‹</button><button class="sm" id="ct">Today</button><button class="sm" id="cn">›</button></div>
-    <div class="cal" id="cal"></div>`);
+      <div id="tr-out"></div></section>`);
   $("#add").onclick = () => ideaModal({});
   initTrends();
   $("#bs").onclick = () => modal(`<h2>Brainstorm ideas</h2><label>Theme or direction (optional)</label><input id="b-theme" placeholder="e.g. forgotten engineering disasters, 1920s gangsters, space race">
@@ -1096,20 +1099,51 @@ async function drawIdeas() {
   IDEAS = await api("/api/ideas");
   const kb = $("#kb");
   if (!kb) return;
+  const q = ($("#kb-q") || {}).value ? $("#kb-q").value.trim().toLowerCase() : "";
+  const show = (i) => !q || `${i.title} ${i.notes || ""}`.toLowerCase().includes(q);
+  const FILM = { running: "working", awaiting_approval: "needs you", idle: "paused", stopped: "paused", error: "problem", done: "finished", new: "starting" };
+  const day = (s2) => { try { return new Date(s2.replace(" ", "T")).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" }) + (s2.length > 10 ? " " + s2.slice(11) : ""); } catch (_) { return s2; } };
+  const firstLine = (n) => String(n || "").replace(/^\s*(Topic|Notes?):\s*/i, "").split("\n").find((l) => l.trim()) || "";
+  const card = (i) => `<div class="idea${i.dup_of ? " dup" : ""}" draggable="true" data-id="${i.id}">
+      ${i.queue ? `<div class="qn">#${i.queue.n}${i.queue.slot ? ` · 🤖 ${esc(day(i.queue.slot))}` : ""}</div>` : ""}
+      <b>${esc(i.title)}</b>${i.notes ? `<p>${esc(firstLine(i.notes).slice(0, 140))}</p>` : ""}
+      ${i.publish_date ? `<div class="when">📅 ${esc(i.publish_date)}</div>` : ""}
+      ${i.film ? `<div class="when film">🎞 #${i.film.id} · ${esc(FILM[i.film.status] || i.film.status)}${i.film.publish_at ? ` · ▶ ${esc(new Date(i.film.publish_at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))}` : ""}</div>` : ""}
+      ${i.dup_of ? `<div class="when warn">⚠ similar to “${esc(i.dup_of.title.slice(0, 50))}”</div>` : ""}</div>`;
   kb.innerHTML = IDEA_COLS.map(([k, t]) => {
     const items = IDEAS.filter((i) => (i.status || "idea") === k);
-    return `<div class="col" data-col="${k}"><h4>${t}<span>${items.length}</span></h4>${items.map((i) => `<div class="idea" draggable="true" data-id="${i.id}">
-      <b>${esc(i.title)}</b><p>${esc(i.notes || "")}</p>${i.publish_date ? `<div class="when">📅 ${i.publish_date}</div>` : ""}${i.project_id ? `<div class="when" style="color:var(--green)">🎞 film #${i.project_id}</div>` : ""}</div>`).join("")}</div>`;
+    const shown = items.filter(show);
+    return `<div class="col" data-col="${k}"><h4>${t}<span>${items.length}</span></h4>${shown.map(card).join("") || `<div class="hint empty">${k === "idea" ? "Empty: autopilot will use trending topics. Add ideas with ＋ or save one from Trending below." : "—"}</div>`}</div>`;
   }).join("");
+  const queued = IDEAS.filter((i) => ["idea", "research", ""].includes(i.status || "idea"));
+  if ($("#kb-sum")) $("#kb-sum").textContent = `${queued.length} queued · ${IDEAS.filter((i) => i.status === "production").length} in production · ${IDEAS.filter((i) => i.status === "scheduled").length} ready · ${IDEAS.filter((i) => i.status === "published").length} published`;
+  let dragId = null;
   $$(".idea", kb).forEach((c) => {
-    c.ondragstart = (e) => e.dataTransfer.setData("text/plain", c.dataset.id);
+    c.ondragstart = (e) => { dragId = c.dataset.id; e.dataTransfer.setData("text/plain", c.dataset.id); };
     c.onclick = () => ideaModal(IDEAS.find((i) => i.id == c.dataset.id));
   });
   $$(".col", kb).forEach((col) => {
     col.ondragover = (e) => { e.preventDefault(); col.classList.add("over"); };
     col.ondragleave = () => col.classList.remove("over");
-    col.ondrop = async (e) => { e.preventDefault(); col.classList.remove("over"); await api(`/api/ideas/${e.dataTransfer.getData("text/plain")}`, { method: "PATCH", body: { status: col.dataset.col } }); drawIdeas(); };
+    col.ondrop = async (e) => {
+      e.preventDefault(); col.classList.remove("over");
+      const id = e.dataTransfer.getData("text/plain") || dragId, to = col.dataset.col;
+      const it = IDEAS.find((i) => i.id == id); if (!it) return;
+      if ((it.status || "idea") !== to) await api(`/api/ideas/${id}`, { method: "PATCH", body: { status: to } });
+      // in the queue columns, the drop position sets the order
+      if (["idea", "research"].includes(to)) {
+        const target = e.target.closest(".idea");
+        const order = queued.map((i) => String(i.id)).filter((x) => x !== String(id));
+        let at = target && target.dataset.id !== String(id) ? order.indexOf(target.dataset.id) : -1;
+        if (at < 0) { const inCol = queued.filter((i) => (i.status || "idea") === to).map((i) => String(i.id)).filter((x) => x !== String(id)); at = inCol.length ? order.indexOf(inCol[inCol.length - 1]) + 1 : order.length; }
+        order.splice(at, 0, String(id));
+        await api("/api/ideas/reorder", { method: "POST", body: { ids: order.map(Number) } });
+      }
+      drawIdeas();
+    };
   });
+  if ($("#kb-q") && !$("#kb-q").dataset.on) { $("#kb-q").dataset.on = 1; $("#kb-q").oninput = () => drawIdeas(); }
+  if ($("#kb-tidy") && !$("#kb-tidy").dataset.on) { $("#kb-tidy").dataset.on = 1; $("#kb-tidy").onclick = (e) => act(e.target, async () => { const r = await api("/api/ideas/tidy", { method: "POST" }); toast(r.changes.length ? `${r.changes.length} card(s) moved to the right column` : "Everything is already in place"); drawIdeas(); }); }
   drawCal();
 }
 
@@ -1139,7 +1173,9 @@ async function drawCal() {
   const start = new Date(first); start.setDate(1 - ((first.getDay() + 6) % 7));
   const key = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   const byDay = {};
-  data.ideas.forEach((i) => (byDay[i.publish_date] = byDay[i.publish_date] || []).push({ t: i.title, cls: i.status === "published" ? "pub" : "", go: () => ideaModal(IDEAS.find((x) => x.id === i.id) || i) }));
+  data.ideas.forEach((i) => (byDay[i.publish_date] = byDay[i.publish_date] || []).push({ t: "📅 " + i.title, cls: i.status === "published" ? "pub" : "", go: () => ideaModal(IDEAS.find((x) => x.id === i.id) || i) }));
+  (data.planned || []).forEach((x) => (byDay[x.day] = byDay[x.day] || []).push({ t: `🤖 ${x.time} ${x.title}`, cls: "plan", go: () => { const it = x.idea_id && IDEAS.find((i) => i.id === x.idea_id); if (it) ideaModal(it); else location.hash = "#/settings/autopilot"; } }));
+  (data.finished || []).forEach((x) => (byDay[x.day] = byDay[x.day] || []).push({ t: `✓ ${x.title}`, cls: "pub", go: () => { location.hash = `#/films/${x.project_id}`; } }));
   data.uploads.forEach((u) => { const k = key(new Date(u.publish_at)); (byDay[k] = byDay[k] || []).push({ t: "▶ " + u.title, cls: "up", go: () => { PV.tab = "publish"; location.hash = `#/films/${u.project_id}`; } }); });
   const today = key(new Date());
   let html = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => `<div class="dow">${d}</div>`).join("");

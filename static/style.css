@@ -155,9 +155,18 @@ label { display: block; font-size: 12px; color: var(--muted); margin: 12px 0 5px
 .idea b { font-weight: 600; display: block; margin-bottom: 3px; }
 .idea p { color: var(--muted); font-size: 12px; margin: 0; max-height: 54px; overflow: hidden; }
 .idea .when { font-size: 11px; color: var(--amber); margin-top: 6px; }
-.cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.idea .when.film { color: var(--green); } .idea .when.warn { color: #e8a25c; }
+.idea.dup { border-color: #6b4a1f; }
+.idea .qn { font-size: 11px; color: #c7a6ff; margin-bottom: 4px; font-weight: 600; }
+.col .empty { font-size: 12px; padding: 6px; }
+.kb-bar { display: flex; gap: 10px; align-items: center; margin: 0 0 10px; flex-wrap: wrap; }
+.cal .evt.plan { background: #2a1f3d; color: #c7a6ff; }
+.cal-legend { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+.cal-legend .evt { display: inline-block; padding: 2px 6px; border-radius: 4px; font-size: 11px; background: #3a2c12; color: #f2c66d; }
+.cal-legend .evt.up { background: #182a3d; color: #9cc3ee; } .cal-legend .evt.pub { background: #18261a; color: #9fd79a; } .cal-legend .evt.plan { background: #2a1f3d; color: #c7a6ff; }
+.cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
 .cal .dow { background: #15120f; padding: 6px; font-size: 11px; color: var(--dim); text-transform: uppercase; text-align: center; }
-.cal .day { background: var(--panel); min-height: 96px; padding: 6px; font-size: 12px; }
+.cal .day { background: var(--panel); min-height: 96px; padding: 6px; font-size: 12px; min-width: 0; }
 .cal .day.other { background: #141210; color: var(--dim); }
 .cal .day.today { box-shadow: inset 0 0 0 1px var(--amber); }
 .cal .day .n { color: var(--muted); font-size: 11px; margin-bottom: 4px; }

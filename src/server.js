@@ -536,18 +536,25 @@ r.get(youtube.REDIRECT_PATH, async (req, res) => {
 r.post('/api/youtube/disconnect', (req, res) => { youtube.disconnect(); json(res, { ok: true }); });
 
 // ---------------------------------------------------------------- ideas + calendar
-r.get('/api/ideas', (req, res) => json(res, [...store.ideas()].sort((a, b) => (a.publish_date || '9999').localeCompare(b.publish_date || '9999') || b.id - a.id)));
+const ideasLib = require('./ideas');
+r.get('/api/ideas', (req, res) => json(res, ideasLib.board()));
 r.post('/api/ideas', async (req, res) => {
   const b = await jsonBody(req);
   if (!String(b.title || '').trim()) throw new HttpError(400, 'Title is required');
-  json(res, store.addIdea({ title: b.title.trim(), notes: b.notes || '', status: b.status || 'idea', publish_date: b.publish_date || null }));
+  json(res, store.addIdea({ title: b.title.trim(), notes: b.notes || '', status: b.status || 'idea', publish_date: b.publish_date || null, pos: ideasLib.nextPos() }));
 });
 r.patch('/api/ideas/:id', async (req, res, { id }) => {
   const b = await jsonBody(req);
   const f = {};
   for (const k of ['title', 'notes', 'status', 'publish_date']) if (k in b) f[k] = b[k];
+  if (f.status && !['idea', 'research'].includes(f.status) && !(store.getIdea(id) || {}).project_id) f.manual_status = true; // you moved it: auto-tidy leaves it alone
+  if (f.status && ['idea', 'research'].includes(f.status)) f.manual_status = false;
+  if ('status' in f && ['idea', 'research'].includes(f.status) && !['idea', 'research'].includes((store.getIdea(id) || {}).status || 'idea')) f.pos = ideasLib.nextPos(); // back into the queue: at the end
   json(res, store.updateIdea(id, f));
 });
+// queue order: the ids of the Queue + Research cards in the new order
+r.post('/api/ideas/reorder', async (req, res) => { const b = await jsonBody(req); ideasLib.reorder(Array.isArray(b.ids) ? b.ids : []); json(res, ideasLib.board()); });
+r.post('/api/ideas/tidy', (req, res) => json(res, { changes: ideasLib.tidy(true), board: ideasLib.board() }));
 r.delete('/api/ideas/:id', (req, res, { id }) => { store.deleteIdea(id); json(res, { ok: true }); });
 r.post('/api/ideas/brainstorm', async (req, res) => {
   const b = await jsonBody(req);
@@ -563,13 +570,16 @@ Videos are short narrated cinematic documentaries (history, true crime, science,
 archive photos, maps and documents - favour stories with rich public-domain imagery on Wikimedia Commons.
 Avoid these existing ideas: ${JSON.stringify(existing)}
 Return JSON: {"ideas": [{"title": "...", "notes": "hook, angle, why it would perform, key archive visuals"}]}`);
-  return (data.ideas || []).slice(0, n).filter((i) => i.title).map((i) => store.addIdea({ title: i.title, notes: i.notes || '' }));
+  return (data.ideas || []).slice(0, n).filter((i) => i.title).map((i) => store.addIdea({ title: i.title, notes: i.notes || '', pos: ideasLib.nextPos() }));
 }
 r.get('/api/calendar', (req, res) => {
   const ideas = store.ideas().filter((i) => i.publish_date).map(({ id, title, status, publish_date, project_id }) => ({ id, title, status, publish_date, project_id }));
   const uploads = store.allMeta().filter((m) => m.publish_at).map((m) => ({ project_id: m.project_id, publish_at: m.publish_at, youtube_id: m.youtube_id,
     upload_status: m.upload_status, title: (store.getProject(m.project_id) || {}).title })).filter((u) => u.title);
-  json(res, { ideas, uploads });
+  let planned = [];
+  try { planned = require('./autopilot').queue(12).rows.filter((x) => x.slot).map((x) => ({ day: x.slot.slice(0, 10), time: x.slot.slice(11), title: x.idea ? x.idea.title : 'Trending topic (chosen that day)', idea_id: x.idea ? x.idea.id : null })); } catch (_) {}
+  const finished = store.projects().filter((p) => p.status === 'done' && p.updated).map((p) => ({ project_id: p.id, title: p.title, day: require('./llm').dayKey(new Date(p.updated * 1000)) }));
+  json(res, { ideas, uploads, planned, finished });
 });
 
 // ---------------------------------------------------------------- telegram

@@ -58,8 +58,7 @@ function alreadyMade(title) {
   return store.projects().some((p) => { const m = norm(p.title); return m === n || (n.length > 12 && (m.includes(n) || n.includes(m))); });
 }
 // the topic queue: unused ideas in the Idea / Research columns, oldest first (the order autopilot takes them)
-const queuedIdeas = () => store.ideas().filter((i) => !i.project_id && ['idea', 'research', ''].includes(i.status || '') && !alreadyMade(i.title))
-  .sort((a, b) => (a.created || 0) - (b.created || 0));
+const queuedIdeas = () => { const I = require('./ideas'); I.ensurePos(); return store.ideas().filter((i) => !i.project_id && I.QUEUED.includes(i.status || '') && !alreadyMade(i.title)).sort(I.byPos); };
 // the next n run times
 function upcomingSlots(s, n = 6) {
   const out = [];
