@@ -179,7 +179,7 @@ async function autopilot(m) {
       <label>Theme for trends (optional)</label><input id="theme" value="${esc(s.theme)}" placeholder="e.g. Indian history, space, AI">
       <label>Format</label><select id="fmt"><option value="480">Documentary · 8 min</option><option value="600">Documentary · 10 min</option><option value="300">Documentary · 5 min</option><option value="short">YouTube Short · 60 s</option></select></div>
     <div class="card"><b>Approvals & publishing</b>
-      <label>Approvals</label><select id="apr"><option value="auto">Approve everything automatically</option><option value="story">I approve the story (auto after a few hours)</option></select>
+      <label>Approvals</label><select id="apr"><option value="auto">Approve everything automatically (AI checks each step first)</option><option value="story">I approve the story (auto after a few hours)</option></select>
       <label>Approve the story by itself after (hours)</label><input id="wait" type="number" min="1" max="48" value="${s.story_wait_h}">
       <label>Upload to YouTube when finished</label><select id="up"><option value="private">Yes, as private (I publish it)</option><option value="unlisted">Yes, unlisted</option><option value="public">Yes, public</option><option value="off">No, I upload myself</option></select>
       <div class="btns"><button class="primary" id="save">Save</button></div></div>

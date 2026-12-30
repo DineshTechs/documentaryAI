@@ -501,7 +501,7 @@ function filmVoice(p) {
   let active = order[0];
   if (prj.tts_active && prj.tts_active.main === keyOf(order[0]) && order.includes(prj.tts_active.provider)) active = prj.tts_active.provider;
   const sig = (l, prov) => require('crypto').createHash('sha1').update(`${keyOf(prov)}\n${l.text}`).digest('hex').slice(0, 16);
-  return { t, order, active, keyOf, sig, mode: t.fallback_mode === 'line' ? 'line' : 'film' };
+  return { t, order, active, keyOf, sig, mode: 'film' }; // always one narrator: a backup voice re-voices the whole film
 }
 // A voice made for another language reads Hindi (etc.) with the wrong pronunciation: say so once per film
 async function voiceLanguageCheck(p, prov, t) {
@@ -702,14 +702,18 @@ async function executeTool(r, p, name, a) {
       const words = (l) => (String(l.text || '').match(/[\p{L}\p{M}\p{N}]+/gu) || []).length;
       const cutOff = async (file, l) => { try { const d = await ff.duration(file); return words(l) >= 6 && (d <= 0.3 || words(l) / d > 6); } catch (_) { return true; } };
       const name = (prov) => (tts.TTS_PROVIDERS[prov] || prov).split(' (')[0];
-      // one voice, with one more try after a pause for errors that may pass
+      // one voice, retried before giving up on it: errors that may pass (busy, rate limit, cut-off audio) get 3 tries
+      // 10 s and 30 s apart; account errors (credit, key, plan) one more try after 5 s
       const tryVoice = async (prov, l, f) => {
         let res;
-        for (let attempt = 0; attempt < 2; attempt++) {
+        for (let attempt = 0; ; attempt++) {
           try { res = await tts.synthesize(l.text, f, null, prov); } catch (e) { res = { ok: false, note: e.message }; }
           if (res.ok && await cutOff(f, l)) res = { ok: false, note: `the audio came back cut off (${res.seconds} s for ${words(l)} words)` };
-          if (res.ok || tts.HARD_ERR.test(res.note || '')) break;
-          await new Promise((s2) => setTimeout(s2, 8000));
+          if (res.ok || r.cancelled) break;
+          const hard = tts.HARD_ERR.test(res.note || '');
+          if (attempt >= (hard ? 1 : 2)) break;
+          r.current = `voice ${l.id} (${name(prov)}: retry ${attempt + 1})`;
+          await new Promise((s2) => setTimeout(s2, hard ? 5000 : attempt ? 30000 : 10000));
         }
         return res;
       };
@@ -738,7 +742,7 @@ async function executeTool(r, p, name, a) {
             if (r2.ok) {
               res = r2; used = prov;
               if (mode === 'film') {
-                store.addEvent(p.id, 'system', `🎙 ${name(active)} failed (${String(errMain || '').slice(0, 160)}). Switched the narration to ${name(prov)} for the whole film, so it keeps one voice; the lines made earlier are re-voiced.`);
+                store.addEvent(p.id, 'system', `🎙 ${name(active)} failed after retrying (${String(errMain || '').slice(0, 160)}). Switched the narration to ${name(prov)} (next in your priority list) for the whole film, so it keeps one voice; the lines made earlier are re-voiced.`, { notify: true });
                 active = prov; switched = true;
                 store.updateProject(p.id, { tts_active: { provider: prov, main: keyOf(order[0]), at: Date.now() } });
               } else {

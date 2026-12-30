@@ -1255,7 +1255,7 @@ async function autopilotPane(box) {
     <div class="row"><div><label for="ap-src">Topics from</label><select id="ap-src"><option value="both">My saved ideas first, then trends</option><option value="ideas">Only my saved ideas</option><option value="trends">Only today's trends</option></select></div>
       ${field("ap-theme", "Theme for trends (optional)", s.theme, { ph: "e.g. Indian history, space, AI" })}
       <div><label for="ap-fmt">Format</label><select id="ap-fmt"><option value="480">Documentary · 8 min</option><option value="600">Documentary · 10 min</option><option value="300">Documentary · 5 min</option><option value="short">YouTube Short · 60 s</option></select></div></div>
-    <div class="row"><div><label for="ap-apr">Approvals</label><select id="ap-apr"><option value="auto">Approve everything automatically</option><option value="story">I approve the story (by itself after the hours below)</option></select></div>
+    <div class="row"><div><label for="ap-apr">Approvals</label><select id="ap-apr"><option value="auto">Approve everything automatically, after an AI quality check</option><option value="story">I approve the story (by itself after the hours below)</option></select><div class="hint">The AI check reads each step (script, beats, pictures) and sends the agent back to fix real problems, such as the wrong language, missing parts or wrong facts, up to 2 times. Films you start yourself always wait for you.</div></div>
       ${field("ap-wait", "Approve the story by itself after (hours)", s.story_wait_h, { type: "number" })}
       <div><label for="ap-up">Upload to YouTube when finished</label><select id="ap-up"><option value="private">Yes, as private (I publish it)</option><option value="unlisted">Yes, unlisted</option><option value="public">Yes, public</option><option value="off">No, I upload myself</option></select></div></div>
     <div class="btnrow"><button class="primary" id="ap-save">Save autopilot</button></div>
@@ -1411,16 +1411,16 @@ async function viewSettings(section = "overview") {
       <div class="vopt" data-v="none"><p class="hint">Films render silent with captions and estimated timing. Good for trying the app; choose a voice before making real videos.</p></div>
       <div class="btnrow" id="t-testrow"><button class="sm" id="t-test">▶ Test voice</button><audio id="t-audio" controls style="display:none;height:32px"></audio></div>
       <div class="backups" id="t-backups">
-        <h3>Backup voices</h3>
-        <p class="hint">If the main voice fails (out of credit, plan, key or service problems), the next ticked voice is used, in this order. Use ↑ ↓ to change the order. Each backup's settings appear above once ticked.</p>
+        <h3>Narration priority</h3>
+        <p class="hint"><b>1. <span id="t-mainname"></span></b> (the voice chosen above) is used first. If it still fails after retrying (busy services get 3 tries, credit/key/plan errors 2), the next ticked voice below takes over and <b>re-voices the whole film</b>, so a film always has one narrator. Use ↑ ↓ to set the order; each ticked voice's settings appear above.</p>
+        <div class="hint warn" id="t-nobackup" style="display:none">No backup ticked: if the main voice fails, the film stops at the voice stage until you fix it.</div>
         <div id="t-blist">${(() => {
           const all = ["aiawaaz", "elevenlabs", "openai", "edge"], saved = (tts.backups || []).filter((x) => all.includes(x));
           const order = [...saved, ...all.filter((x) => !saved.includes(x))];
           const names = { aiawaaz: "AI Awaaz", elevenlabs: "ElevenLabs", openai: "OpenAI TTS", edge: "Microsoft Edge (free)" };
           return order.map((k) => `<div class="brow" data-b="${k}"><label class="check"><input type="checkbox" data-bk="${k}" ${saved.includes(k) ? "checked" : ""}> ${names[k]}</label><span class="bst"></span><span class="grow"></span><button class="sm ghost" data-bup="${k}" title="Earlier">↑</button><button class="sm ghost" data-bdn="${k}" title="Later">↓</button><button class="sm ghost" data-btest="${k}">▶ Test</button></div>`).join("");
         })()}</div>
-        <label for="t-bmode">When a backup is used</label>
-        <select id="t-bmode"><option value="film" ${tts.fallback_mode !== "line" ? "selected" : ""}>Re-voice the whole film with the backup voice (one narrator throughout, recommended)</option><option value="line" ${tts.fallback_mode === "line" ? "selected" : ""}>Use the backup only for the lines that failed (voices may mix)</option></select>
+        <input type="hidden" id="t-bmode" value="film">
         <audio id="t-baudio" controls style="display:none;height:32px;margin-top:8px"></audio>
       </div>
     </section>
@@ -1507,10 +1507,13 @@ async function viewSettings(section = "overview") {
     const ticked = $$("#t-blist [data-bk]").filter((c) => c.checked && c.dataset.bk !== v).map((c) => c.dataset.bk);
     $$(".vopt").forEach((o) => { if (api && ticked.includes(o.dataset.v)) { o.style.display = ""; o.classList.add("asbackup"); o.dataset.name = `${ticked.indexOf(o.dataset.v) + 1}: ${(META.tts_providers[o.dataset.v] || o.dataset.v).split(" (")[0]}`; } else o.classList.remove("asbackup"); });
     const ready = { aiawaaz: () => $("#t-akey").value.trim(), elevenlabs: () => $("#t-ekey").value.trim() && $("#t-evoice").value.trim(), openai: () => $("#t-okey").value.trim() || !!(((s.providers || {}).openai || {}).api_key), edge: () => true };
-    $$("#t-blist .brow").forEach((r2) => { const k = r2.dataset.b, c = r2.querySelector("[data-bk]"); r2.querySelector(".bst").innerHTML = !c.checked ? "" : ready[k]() ? '<span class="ok">ready</span>' : '<span class="warn">needs its key/voice above</span>'; });
+    let n = 1;
+    $$("#t-blist .brow").forEach((r2) => { const k = r2.dataset.b, c = r2.querySelector("[data-bk]"); const on = c.checked && k !== v; r2.querySelector(".bst").innerHTML = !on ? "" : `<b>${++n}.</b> ` + (ready[k]() ? '<span class="ok">ready</span>' : '<span class="warn">needs its key/voice above</span>'); });
+    if ($("#t-mainname")) $("#t-mainname").textContent = (META.tts_providers[v] || v).split(" (")[0];
+    if ($("#t-nobackup")) $("#t-nobackup").style.display = api && !ticked.length ? "" : "none";
   };
   $$("#t-blist [data-bk]").forEach((c) => (c.onchange = showVoice));
-  const moveB = (k, d) => { const row = $(`#t-blist [data-b="${k}"]`), sib = d < 0 ? row.previousElementSibling : row.nextElementSibling; if (!sib) return; d < 0 ? sib.before(row) : sib.after(row); };
+  const moveB = (k, d) => { const row = $(`#t-blist [data-b="${k}"]`), sib = d < 0 ? row.previousElementSibling : row.nextElementSibling; if (!sib) return; d < 0 ? sib.before(row) : sib.after(row); showVoice(); };
   $$("#t-blist [data-bup]").forEach((b) => (b.onclick = () => moveB(b.dataset.bup, -1)));
   $$("#t-blist [data-bdn]").forEach((b) => (b.onclick = () => moveB(b.dataset.bdn, 1)));
   $$("#t-blist [data-btest]").forEach((b) => (b.onclick = (e) => act(e.target, async () => { await saveAll(); const blob = await api("/api/settings/test-tts", { method: "POST", body: { provider: b.dataset.btest } }); const a = $("#t-baudio"); a.src = URL.createObjectURL(blob); a.style.display = ""; a.play(); })));

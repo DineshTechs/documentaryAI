@@ -763,6 +763,8 @@ async function notifyEvent(ev) {
         await send(chat, `⚠️ <b>${line}</b>\n<pre>${e(String(ev.text).slice(0, 1200))}</pre>`, kb([btn('▶ Retry / resume', `go:${pid}`), btn('📜 Log', `lg:${pid}`)]));
       } else if (ev.kind === 'stage' && level === 'all') {
         await send(chat, `▸ ${line} → <b>${e(ev.text)}</b> stage`);
+      } else if (ev.kind === 'system' && meta.notify) {
+        await send(chat, `<b>${line}</b>\n${e(ev.text)}`);
       } else if (ev.kind === 'system' && String(ev.text).startsWith('Uploaded to YouTube')) {
         await send(chat, `✅ ${line}: ${e(ev.text)}`);
       } else if (ev.kind === 'waiting' && level !== 'all') {

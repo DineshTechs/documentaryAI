@@ -108,17 +108,82 @@ function onEvent(ev) {
       return;
     }
     clearTimeout(timers.get(p.id));
-    timers.set(p.id, setTimeout(() => approveNow(p.id, meta.title), 4000));
+    timers.set(p.id, setTimeout(() => approveNow(p.id, meta.title).catch(() => {}), 4000));
   } else if (ev.kind === 'done') {
     if (!s.upload || s.upload === 'off') return;
     setTimeout(() => uploadNow(p.id).catch((e) => log(p.id, `could not upload to YouTube: ${e.message}`, { fatal: true })), 5000);
   }
 }
-function approveNow(pid, title) {
+// Before approving, an AI quality check reads what is being approved (script, beats, pictures check …). If it finds a
+// real problem it sends the agent the changes to make, like you would; after 2 rounds on the same step it approves.
+const reviewing = new Set();
+const MAX_ROUNDS = 2;
+function readForReview(p, files) {
+  const agent = require('./agent');
+  const root = agent.projectRoot(p);
+  const pick = [...new Set([...(files || []), 'script.md', 'beats.md'])].filter((f) => /\.(md|txt|json|srt)$/i.test(f));
+  if ((p.pending || {}).kind === 'pictures') pick.push('visuals_review.json', 'shots.md');
+  let left = 14000;
+  const out = [];
+  for (const rel of [...new Set(pick)]) {
+    if (left <= 500) break;
+    try {
+      const f = agent.safePath(p, rel);
+      if (!fs.existsSync(f) || !fs.statSync(f).isFile()) continue;
+      const t = fs.readFileSync(f, 'utf8').slice(0, Math.min(left, 6000));
+      out.push(`--- ${rel} ---\n${t}`); left -= t.length;
+    } catch (_) { /* skip */ }
+  }
+  return out.join('\n\n') || '(no files)';
+}
+async function aiCheck(p) {
+  const llm = require('./llm');
+  const pend = p.pending;
+  const lang = p.language || ((store.getSetting('channel', {}) || {}).language) || 'English';
+  const prompt = `You check, for an AUTOMATIC documentary pipeline, whether this step can be approved without a human.
+Film: "${p.title}" · topic: ${String(p.topic || '').slice(0, 600)} · language of the narration: ${lang} · length: ${p.duration_s || 480} s.
+Step to approve: ${pend.title}
+What the agent says:
+${String(pend.summary || '').slice(0, 3000)}
+
+Files:
+${readForReview(p, pend.files)}
+
+Approve when it is good enough for YouTube. Ask for changes ONLY for real problems:
+- narration not in ${lang} (or ${lang} words written in another alphabet), English notes left in the script
+- off-topic, a different film than the title/topic, made-up or clearly wrong facts, dates or names
+- far too short for ${Math.round((p.duration_s || 480) / 60)} minutes, missing parts, placeholders like TODO / [insert], repeated paragraphs
+- hateful, defamatory or one-sided political content; graphic or unsafe content
+- for a pictures check: many lines without a fitting picture, or the same picture over and over
+Do not ask for changes of taste or style.
+Reply as JSON: {"approve": true|false, "problems": ["short problem", …], "changes": "clear instructions for the agent (empty when approving)"}`;
+  const j = await llm.completeJson(prompt, 'You are a strict but practical documentary editor. Reply with JSON only.', null, null, p.id);
+  return { approve: j && j.approve !== false, problems: (j && Array.isArray(j.problems) ? j.problems : []).map(String).slice(0, 6), changes: String((j && j.changes) || '').slice(0, 1500) };
+}
+async function approveNow(pid, title) {
   const p = store.getProject(pid);
-  if (!p || p.status !== 'awaiting_approval' || !p.pending) return;
-  log(pid, `approved "${title || p.pending.title}".`, { minor: true });
-  require('./agent').respondApproval(pid, true, 'Approved by autopilot. Keep going on your own; do not ask for approvals you can decide yourself.', true);
+  if (!p || p.status !== 'awaiting_approval' || !p.pending || reviewing.has(pid)) return;
+  reviewing.add(pid);
+  try {
+    const step = p.pending.title || title || 'step';
+    const rounds = ((p.autopilot || {}).ai_rounds || {})[step] || 0;
+    let verdict = null;
+    if (rounds < MAX_ROUNDS) {
+      try { verdict = await aiCheck(p); } catch (e) { log(pid, `the AI check could not run (${String(e.message).slice(0, 160)}): approving "${step}" so the film keeps going.`, { minor: true }); }
+    }
+    const now = store.getProject(pid);
+    if (!now || now.status !== 'awaiting_approval' || !now.pending || now.pending.title !== p.pending.title) return; // answered meanwhile
+    const agent = require('./agent');
+    if (verdict && !verdict.approve && (verdict.changes || verdict.problems.length)) {
+      const ap = { ...(now.autopilot || {}) }; ap.ai_rounds = { ...(ap.ai_rounds || {}), [step]: rounds + 1 }; store.updateProject(pid, { autopilot: ap });
+      log(pid, `AI check of "${step}" (round ${rounds + 1}/${MAX_ROUNDS}): changes needed: ${verdict.problems.join('; ') || verdict.changes.slice(0, 200)}`, { minor: true });
+      agent.respondApproval(pid, false, `Automatic quality check found problems: ${verdict.problems.join('; ')}. ${verdict.changes}`.trim(), true);
+      return;
+    }
+    const why = verdict ? `AI check passed${verdict.problems.length ? ` (minor: ${verdict.problems.join('; ')})` : ''}` : rounds >= MAX_ROUNDS ? `approved after ${MAX_ROUNDS} rounds of changes` : 'approved without the AI check';
+    log(pid, `approved "${step}": ${why}.`, { minor: true });
+    agent.respondApproval(pid, true, `Approved by autopilot (${why}). Keep going on your own; do not ask for approvals you can decide yourself.`, true);
+  } finally { reviewing.delete(pid); }
 }
 async function uploadNow(pid) {
   const youtube = require('./youtube'), agent = require('./agent');
@@ -148,7 +213,7 @@ async function tick(now = new Date()) {
       const since = (store.getEvents(p.id).filter((e) => e.kind === 'approval').pop() || {}).created || 0;
       const story = (p.stage || 'story') === 'story' && p.pending.kind !== 'pictures';
       const waitS = s.approve === 'story' && story ? s.story_wait_h * 3600 : 60;
-      if (since && now / 1000 - since > waitS) approveNow(p.id, p.pending.title);
+      if (since && now / 1000 - since > waitS) approveNow(p.id, p.pending.title).catch(() => {});
     } else if (p.status !== 'running' && !agent.isRunning(p.id)) {
       // stopped (error, step limit, server restart): resume after 10 minutes, a few times
       const last = (store.getEvents(p.id).slice(-1)[0] || {}).created || 0;
