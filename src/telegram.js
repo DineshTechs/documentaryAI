@@ -31,7 +31,7 @@ const COMMANDS = [
   ['upload', 'Upload to YouTube'], ['ideas', 'Idea board'], ['idea', 'Add idea: /idea Title | notes'],
   ['brainstorm', 'AI ideas: /brainstorm theme'], ['makefilm', 'Film from idea: /makefilm 5'],
   ['plan', 'Release date: /plan 5 2026-12-10'], ['calendar', 'Upcoming releases'],
-  ['model', 'Show/set model: /model anthropic claude-opus-5-5'], ['models', 'Configured AI providers'], ['fixvisuals', 'Match pictures to every line, re-render'], ['explain', 'Expand into a fuller explainer'], ['link', 'Web app address (tunnel)'], ['app', 'Open the Studio app inside Telegram'], ['usage', 'AI tokens & voice used: today, month, or /usage 19'], ['daily', 'Send the daily summary now'], ['autopilot', 'Autopilot: status · on · off · run'], ['help', 'All commands'],
+  ['model', 'Show/set model: /model anthropic claude-opus-5-5'], ['models', 'Configured AI providers'], ['fixvisuals', 'Match pictures to every line, re-render'], ['explain', 'Expand into a fuller explainer'], ['link', 'Web app address (tunnel)'], ['app', 'Open the Studio app inside Telegram'], ['queue', 'Topic queue: what autopilot makes next'], ['usage', 'AI tokens & voice used: today, month, or /usage 19'], ['daily', 'Send the daily summary now'], ['autopilot', 'Autopilot: status · on · off · run'], ['help', 'All commands'],
 ];
 
 const HELP = `<b>Documentary Studio bot</b>
@@ -41,7 +41,7 @@ const HELP = `<b>Documentary Studio bot</b>
 /new Title | topic | 480 | 16:9 | Hindi: create and start a film (length in seconds; default 8 min)
 /short Title | topic | 60 | Hinglish: create a vertical YouTube Short
 /status: what's running and what needs you
-/usage: AI tokens and voice used (today, this month, or /usage 3 for one film) · /daily: today's summary now
+/queue: the topics autopilot makes next · /usage: AI tokens and voice used (today, this month, or /usage 3 for one film) · /daily: today's summary now
 
 <b>Agent</b> (acts on the active film, or put the film number first)
 /approve [note] · /changes what to change
@@ -678,6 +678,15 @@ async function sendFilm(chat, pid) {
 }
 
 const dayOf = (sec) => llm.dayKey(new Date(sec * 1000));
+function queueLine() {
+  try {
+    const q = require('./autopilot').queue(3);
+    if (!q.enabled) return null;
+    const first = q.rows[0];
+    if (!q.ideas_left) return `📋 Topic queue: empty. ${e(q.note)}${q.source !== 'ideas' ? '' : ' ⚠️'}`;
+    return `📋 Topic queue: ${q.ideas_left} left · next: ${first && first.idea ? e(first.idea.title) : '-'}${q.ideas_left <= 1 && q.source === 'ideas' ? ' ⚠️ add more ideas' : ''} (/queue)`;
+  } catch (_) { return null; }
+}
 function dailyText(day = llm.dayKey()) {
   const rows = store.projects();
   const made = rows.filter((p) => dayOf(p.created) === day);
@@ -704,7 +713,7 @@ function dailyText(day = llm.dayKey()) {
     stopped.length ? `⚠️ Stopped with a problem: ${list(stopped)}` : null,
     '', '<b>Today\'s usage</b>', ...usageLines(u, u && u.voice),
     month ? `💰 This month: ${month.calls} AI calls · ${kfmt(month.in + (month.cache_read || 0) + month.out)} tokens · $${month.cost.toFixed(2)}` : null,
-    next || null].filter((x) => x != null).join('\n');
+    next || null, queueLine()].filter((x) => x != null).join('\n');
 }
 // once a day at the time set in Settings → Telegram (default 20:00), even if several copies of the app run
 async function dailyTick(force = false) {
@@ -733,6 +742,13 @@ H.usage = async (c, a) => {
   await send(c, ['📊 <b>AI usage today</b>', ...usageLines(u, u && u.voice), '', '<b>This month</b>', ...usageLines(month, month && month.voice), '', 'One film: /usage 19 · Daily summary now: /daily'].join('\n'));
 };
 H.daily = async () => { await dailyTick(true); };
+function queueText() {
+  const q = require('./autopilot').queue(6);
+  const when = (slot) => (slot ? e(slot.slice(5)) : '—');
+  const rows = q.rows.map((r, i) => `${i + 1}. ${when(r.slot)} · ${r.idea ? e(r.idea.title) : r.trend ? '<i>a trending topic (chosen at that time)</i>' : '<i>nothing: add ideas</i>'}`);
+  return [`📋 <b>Topic queue</b>${q.enabled ? '' : ' (autopilot is off)'}`, ...(rows.length ? rows : ['(empty)']), '', e(q.note), 'Add a topic: /idea Title | notes'].join('\n');
+}
+H.queue = async (c) => send(c, queueText());
 
 // ---------------------------------------------------------------- notifications
 async function notifyEvent(ev) {

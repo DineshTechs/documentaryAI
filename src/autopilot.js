@@ -57,10 +57,38 @@ function alreadyMade(title) {
   const n = norm(title);
   return store.projects().some((p) => { const m = norm(p.title); return m === n || (n.length > 12 && (m.includes(n) || n.includes(m))); });
 }
+// the topic queue: unused ideas in the Idea / Research columns, oldest first (the order autopilot takes them)
+const queuedIdeas = () => store.ideas().filter((i) => !i.project_id && ['idea', 'research', ''].includes(i.status || '') && !alreadyMade(i.title))
+  .sort((a, b) => (a.created || 0) - (b.created || 0));
+// the next n run times
+function upcomingSlots(s, n = 6) {
+  const out = [];
+  let from = new Date();
+  const { zonedToUtc } = require('./telegram');
+  for (let k = 0; k < n; k++) {
+    const r = nextRun(s, from);
+    if (!r) break;
+    if (!out.includes(r.slot)) out.push(r.slot);
+    const [day, t] = r.slot.split(' ');
+    from = new Date(zonedToUtc(day, t, r.tz).getTime() + 15 * 60000);
+  }
+  return out;
+}
+// what each coming run will make: the next ideas in order, then (when they run out) a trending topic, or nothing
+function queue(n = 6) {
+  const s = settings();
+  const ideas = s.source === 'trends' ? [] : queuedIdeas();
+  const slots = upcomingSlots(s, Math.max(n, ideas.length ? Math.min(ideas.length, 12) : n));
+  const rows = (slots.length ? slots : ideas.map(() => null)).map((slot, i) => (ideas[i] ? { slot, idea: { id: ideas[i].id, title: ideas[i].title } } : { slot, trend: s.source !== 'ideas', empty: s.source === 'ideas' }));
+  const ideasLeft = ideas.length;
+  const note = s.source === 'trends' ? 'Topics come only from today\'s trends (Settings → Autopilot → Topics from).'
+    : !ideasLeft ? (s.source === 'ideas' ? 'The queue is empty and autopilot uses only your ideas: the next run will NOT make a film until you add ideas.' : 'The queue is empty: each run finds a trending topic for your channel at that moment, the best one not made before.')
+    : `${ideasLeft} idea${ideasLeft > 1 ? 's' : ''} in the queue.${s.source === 'both' ? ' After they run out, autopilot uses trending topics.' : ' After they run out, autopilot stops making films until you add more.'}`;
+  return { rows, ideas_left: ideasLeft, source: s.source, note, enabled: !!s.enabled };
+}
 async function pickTopic(s) {
   if (s.source !== 'trends') {
-    const idea = store.ideas().filter((i) => !i.project_id && ['idea', 'research', ''].includes(i.status || '') && !alreadyMade(i.title))
-      .sort((a, b) => (a.created || 0) - (b.created || 0))[0];
+    const idea = queuedIdeas()[0];
     if (idea) return { title: idea.title, topic: idea.notes || idea.title, idea_id: idea.id, from: 'your saved ideas' };
     if (s.source === 'ideas') throw new Error('No unused ideas left in Ideas & calendar. Add some, or let autopilot use trending topics.');
   }
@@ -282,7 +310,7 @@ async function tick(now = new Date()) {
 function status() {
   const s = settings(), st = state();
   return { settings: s, tz: tzOf(s), next: nextRun(s), runs: (st.runs || []).slice(0, 10).map((r) => ({ ...r, status: (store.getProject(r.pid) || {}).status || 'deleted', stage: (store.getProject(r.pid) || {}).stage })),
-    last_error: st.last_error || null, active: active().map((p) => ({ id: p.id, title: p.title, status: p.status, stage: p.stage })) };
+    last_error: st.last_error || null, queue: queue(), active: active().map((p) => ({ id: p.id, title: p.title, status: p.status, stage: p.stage })) };
 }
 function save(b) {
   const s = settings();
@@ -308,4 +336,4 @@ function start() {
   setInterval(() => tick().catch(() => {}), 60000).unref();
 }
 
-module.exports = { nextPublishSlot, start, tick, runNow, status, save, settings, dueSlot, nextRun, onEvent, _uploadNow: uploadNow };
+module.exports = { queue, nextPublishSlot, start, tick, runNow, status, save, settings, dueSlot, nextRun, onEvent, _uploadNow: uploadNow };
