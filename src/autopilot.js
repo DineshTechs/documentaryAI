@@ -65,7 +65,7 @@ async function pickTopic(s) {
     if (s.source === 'ideas') throw new Error('No unused ideas left in Ideas & calendar. Add some, or let autopilot use trending topics.');
   }
   const trends = require('./trends');
-  const res = await trends.find({ geo: s.geo || 'IN', lang: 'en', theme: s.theme || '', refresh: true });
+  const res = await trends.find({ geo: s.geo || 'IN', lang: /hindi/i.test((store.getSetting('channel', {}) || {}).language || '') ? 'hi' : 'en', theme: s.theme || '', refresh: true });
   const pick = (res.ideas || []).filter((i) => !alreadyMade(i.title)).sort((a, b) => (b.score || 0) - (a.score || 0))[0];
   if (!pick) throw new Error('Trends gave no new documentary topic this time.');
   const notes = [pick.topic, pick.why_now && `Why now: ${pick.why_now}`, pick.hook && `Hook idea (write it in the film's language): ${pick.hook}`, pick.visuals && `Visuals: ${pick.visuals}`].filter(Boolean).join('\n');

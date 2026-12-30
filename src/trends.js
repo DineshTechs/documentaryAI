@@ -45,24 +45,33 @@ async function wikipediaTop(lang) {
 }
 
 // events whose anniversary in the next 7 days is a round number (25, 50, 75, 100 … years; 10/20/30 … for recent ones)
-async function anniversaries(lang) {
+const REGION_WORDS = {
+  IN: /India|Indian|Hindu|Delhi|Mumbai|Bombay|Calcutta|Kolkata|Madras|Chennai|Bengal|Punjab|Kashmir|Mughal|Maratha|Raj\b|Gandhi|Nehru|Bose|Ambedkar|Tagore|Patel|Sikh|Ganges|Himalaya|Pakistan|Bangladesh|Sri Lanka|Nepal|ISRO|Kerala|Gujarat|Hyderabad|Goa|Portuguese India|East India Company/i,
+  PK: /Pakistan|Karachi|Lahore|Jinnah|India|Indus|Punjab|Sindh/i, BD: /Bangladesh|Dhaka|Bengal|India/i, NP: /Nepal|Kathmandu|Himalaya|Everest|India/i,
+};
+const regionRe = (geo) => REGION_WORDS[geo] || null;
+async function anniversaries(lang, geo = 'IN') {
   const out = [];
-  const now = new Date(), year = now.getUTCFullYear();
+  const near = regionRe(geo);
   const days = [...Array(7)].map((_, i) => new Date(Date.now() + i * 86400e3));
   await Promise.all(days.map(async (d) => {
     const mm = String(d.getUTCMonth() + 1).padStart(2, '0'), dd = String(d.getUTCDate()).padStart(2, '0');
     try {
       const j = await get(`https://api.wikimedia.org/feed/v1/wikipedia/${lang}/onthisday/events/${mm}/${dd}`);
       for (const ev of j.events || []) {
-        const ago = year - ev.year;
-        if (!(ago > 0 && (ago % 25 === 0 || (ago <= 60 && ago % 10 === 0)))) continue;
+        const ago = d.getUTCFullYear() - ev.year; // the anniversary's own year (dates after 31 Dec are next year)
+        if (!(ago > 0 && ago <= 500 && (ago % 25 === 0 || (ago <= 60 && ago % 10 === 0)))) continue;
         const pg = (ev.pages || [])[0] || {};
-        out.push({ title: decode(ev.text).slice(0, 200), date: `${d.getUTCFullYear()}-${mm}-${dd}`, years: ago, year: ev.year,
+        const title = decode(ev.text).slice(0, 200);
+        // most interesting first: events of the viewers' region, then the big round numbers (50, 100, 250 …), then recent ones
+        const local = !!(near && near.test(`${title} ${(ev.pages || []).map((x) => x.title || '').join(' ')}`));
+        const round = ago % 100 === 0 ? 3 : ago % 50 === 0 ? 2 : ago % 25 === 0 ? 1 : 0;
+        out.push({ title, date: `${d.getUTCFullYear()}-${mm}-${dd}`, years: ago, year: ev.year, local, rank: (local ? 10 : 0) + round + (ago <= 150 ? 1 : 0),
           url: pg.content_urls && pg.content_urls.desktop ? pg.content_urls.desktop.page : '' });
       }
     } catch (_) { /* one day missing is fine */ }
   }));
-  return out.sort((a, b) => b.years - a.years || a.date.localeCompare(b.date)).slice(0, 25);
+  return out.sort((a, b) => b.rank - a.rank || a.date.localeCompare(b.date)).slice(0, 25);
 }
 
 async function youtubePopular(geo, theme) {
@@ -97,7 +106,7 @@ async function find({ geo = 'IN', lang = 'en', theme = '', refresh = false } = {
     run('google', () => googleTrends(geo)),
     run('wikipedia', () => wikipediaTop(lang)),
     lang !== 'en' ? run('wikipedia_en', () => wikipediaTop('en')) : Promise.resolve([]),
-    run('anniversaries', () => anniversaries(lang === 'hi' ? 'en' : lang)), // the Hindi feed is thin
+    run('anniversaries', () => anniversaries(lang === 'hi' ? 'en' : lang, geo)), // the Hindi feed is thin
     run('youtube', () => youtubePopular(geo, theme)),
   ]);
   const raw = { google, wikipedia: [...wiki, ...wikiEn.slice(0, 15)], anniversaries: days, youtube: yt || [] };
@@ -106,11 +115,16 @@ async function find({ geo = 'IN', lang = 'en', theme = '', refresh = false } = {
     throw new Error(`Could not read any trend source: ${Object.entries(errors).map(([k, v]) => `${k}: ${v}`).join('; ')}`);
 
   const ch = store.getSetting('channel', {}) || {};
+  const REGION = { IN: 'India', US: 'the United States', GB: 'the United Kingdom', CA: 'Canada', AU: 'Australia', PK: 'Pakistan', BD: 'Bangladesh', NP: 'Nepal', AE: 'the UAE', SG: 'Singapore', DE: 'Germany', FR: 'France', JP: 'Japan', BR: 'Brazil' }[geo] || geo;
+  const chLang = ch.language || 'English';
   const made = (store.projects() || []).map((p) => p.title).slice(0, 40);
   const ideas = store.ideas().map((i) => i.title).slice(0, 60);
   const list = (a, f) => a.map((x, i) => `${i + 1}. ${f(x)}`).join('\n') || '(none)';
   const prompt = `Find the best DOCUMENTARY ideas in today's trends for this YouTube channel.
-Channel: ${ch.name || '(unnamed)'}. Style/audience: ${ch.style || ch.description || 'narrated cinematic documentaries'}. Region: ${geo}.
+Channel: ${ch.name || '(unnamed)'}. Style/audience: ${ch.style || ch.description || 'narrated cinematic documentaries'}.
+Viewers: people in ${REGION}, watching in ${chLang}. Pick what THEY search for and care about: at least two thirds of the ideas must be about
+${REGION} or have a clear ${REGION} angle (its people, history, economy, science, neighbours, or how a world event affects it).
+Foreign anniversaries and foreign news only when they are big enough that viewers in ${REGION} know them.
 ${theme ? `The creator wants ideas around: "${theme}". Prefer trends that connect to it; also suggest strong evergreen angles on it.\n` : ''}
 A good documentary idea is not the news itself: it is the story BEHIND a trend that people want explained now
 (who is this person and how did they rise, the history of this conflict, how this technology works, why this keeps happening),
@@ -129,6 +143,10 @@ ${list(days, (x) => `${x.date}: ${x.years} years since ${x.year}: ${x.title}`)}
 
 YOUTUBE${theme ? ' (most popular + most viewed about the theme this month)' : ' MOST POPULAR'}:
 ${list((yt || []).slice(0, 30), (x) => `${x.title} — ${x.channel}${x.views ? ` (${x.views} views)` : ''}`)}
+
+Facts: keep names, places, numbers and dates exactly as in the trend item (an anniversary item says what happened where; never move it
+to another city or year). If you are not sure about a fact, leave it out.
+Write "hook" in ${chLang} (it is the first line of the narration); title, topic and the other fields in English.
 
 Return 10-12 ideas, best first, as JSON:
 {"ideas": [{"title": "catchy YouTube title (max 70 chars)", "topic": "the film's topic and angle in 1-2 sentences",
