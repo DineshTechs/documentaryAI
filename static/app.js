@@ -266,6 +266,11 @@ const usd = (x) => (!x ? "$0" : x < 0.01 ? "<$0.01" : "$" + (x < 10 ? x.toFixed(
 const toks = (n) => (n >= 1e6 ? (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + "M" : n >= 1e3 ? Math.round(n / 1e3) + "k" : String(n || 0));
 const totalToks = (u) => (u.in || 0) + (u.out || 0) + (u.cache_read || 0) + (u.cache_write || 0);
 const costLabel = (u) => (u && u.calls ? `${usd(u.cost)}${u.unpriced_calls ? "+" : ""}` : "");
+const VOICE_LABEL = { aiawaaz: "AI Awaaz", elevenlabs: "ElevenLabs", openai: "OpenAI", edge: "Microsoft Edge" };
+function voiceLine(v, label) {
+  const parts = Object.entries(v || {}).map(([k, x]) => `${VOICE_LABEL[k] || k}: ${toks(typeof x === "number" ? x : x.chars)} characters`);
+  return parts.length ? `<div class="hint" style="margin-top:6px">🎙 ${label}: ${esc(parts.join(" · "))}</div>` : "";
+}
 function usageTable(byModel) {
   const rows = Object.entries(byModel || {}).sort((a, b) => b[1].cost - a[1].cost);
   if (!rows.length) return `<div class="hint">No AI calls yet.</div>`;
@@ -1011,7 +1016,7 @@ function tabDetails(el) {
     <div class="row"><div><label>Final video path</label><input id="d-fv" value="${esc(p.final_video || "")}" placeholder="film/out/final.mp4"></div><div><label>Captions (SRT) path</label><input id="d-fs" value="${esc(p.final_srt || "")}"></div></div>
     <button class="primary" id="d-save" style="margin-top:16px">Save details</button>
     <div class="box" style="margin-top:22px"><h3>AI cost for this film: ${usd((p.usage || {}).cost)}</h3>
-      ${usageTable((p.usage || {}).by_model)}
+      ${usageTable((p.usage || {}).by_model)}${voiceLine(p.voice_usage, "Voice for this film")}
       <div class="hint">Estimated from token counts and the prices in Settings → AI models (OpenRouter reports the exact charge). Free tiers count as $0.</div></div>`;
   filmModelCombo("d-prov", "d-model", el);
   $("#d-save").onclick = (e) => act(e.target, async () => {
@@ -1345,8 +1350,9 @@ async function viewSettings(section = "overview") {
       <div class="box" style="margin-top:16px"><h3>Usage & cost</h3>
         ${(() => { const ms = (s.usage || {}).months || {}; const keys = Object.keys(ms).sort().reverse(); const cur = new Date().toISOString().slice(0, 7);
           const m = ms[cur]; const prev = keys.find((k) => k < cur);
-          return `<div class="usage-sum"><div><b>${usd((m || {}).cost)}</b><span>This month</span></div><div><b>${toks(totalToks(m || {}))}</b><span>Tokens this month</span></div><div><b>${(m || {}).calls || 0}</b><span>AI calls</span></div>${prev ? `<div><b>${usd(ms[prev].cost)}</b><span>${prev}</span></div>` : ""}</div>
-            ${usageTable((m || {}).by_model)}`; })()}
+          const td = (s.usage || {}).today || {};
+          return `<div class="usage-sum"><div><b>${toks(totalToks(td))}</b><span>Tokens today · ${td.calls || 0} calls · ${usd(td.cost)}</span></div><div><b>${usd((m || {}).cost)}</b><span>This month</span></div><div><b>${toks(totalToks(m || {}))}</b><span>Tokens this month</span></div><div><b>${(m || {}).calls || 0}</b><span>AI calls</span></div>${prev ? `<div><b>${usd(ms[prev].cost)}</b><span>${prev}</span></div>` : ""}</div>
+            ${usageTable((m || {}).by_model)}${voiceLine((m || {}).voice, "Voice this month")}${voiceLine(td.voice, "Voice today")}`; })()}
         <details class="prices"><summary>Prices used for the estimate</summary>
           <p class="hint">US$ per 1 million tokens. Leave empty to use the built-in estimate. Check your provider's pricing page and correct anything that changed.</p>
           <table class="usage"><tr><th>Model</th><th>Input</th><th>Output</th><th>Cached input</th><th></th></tr>
@@ -1439,6 +1445,10 @@ async function viewSettings(section = "overview") {
         <div><label>&nbsp;</label><label class="check"><input type="checkbox" id="tg-on" ${tg.enabled ? "checked" : ""}> Enable bot</label></div></div>
       <div class="row"><div><label for="tg-menu">Button next to the message box</label><select id="tg-menu"><option value="commands" ${tg.menu !== "app" ? "selected" : ""}>Menu: the list of commands</option><option value="app" ${tg.menu === "app" ? "selected" : ""}>Studio: opens the app inside Telegram</option></select>
         <div class="hint">Telegram allows only one of the two there. The Studio app is always on /app and on the approval messages.</div></div></div>
+      <div class="row"><div><label><input type="checkbox" id="tg-daily" ${tg.daily !== false ? "checked" : ""}> Daily summary at</label><input id="tg-dtime" type="time" value="${esc(tg.daily_time || "20:00")}" style="max-width:130px">
+        <div class="hint">Films made and finished, what needs you, AI tokens and cost, voice characters. In the time zone above. Send it any time with /daily.</div></div>
+        <div><label><input type="checkbox" id="tg-sendvid" ${tg.send_video !== false ? "checked" : ""}> Send the finished film to Telegram</label>
+        <div class="hint">Films over 50 MB (Telegram's bot limit) get a lighter 480p copy; full quality stays in the app.</div></div></div>
       <div class="box" id="tg-status" style="margin-top:14px">Loading status…</div>
     </section>
 
@@ -1617,7 +1627,7 @@ async function viewSettings(section = "overview") {
         aiawaaz_key: $("#t-akey").value.trim(), aiawaaz_voice: $("#t-avoice").value.trim(), aiawaaz_options: $("#t-aopts").value.trim(), aiawaaz_enhance: $("#t-aenh").checked,
         edge_voice: $("#t-edvoice").value.trim(), edge_rate: $("#t-edrate").value.trim(),
         backups: $$("#t-blist [data-bk]").filter((c) => c.checked).map((c) => c.dataset.bk), fallback_mode: $("#t-bmode").value },
-      telegram: { bot_token: $("#tg-token").value.trim(), enabled: $("#tg-on").checked, timezone: $("#tg-tz").value.trim() || "UTC", notify: $("#tg-notify").value, menu: $("#tg-menu").value },
+      telegram: { bot_token: $("#tg-token").value.trim(), enabled: $("#tg-on").checked, timezone: $("#tg-tz").value.trim() || "UTC", notify: $("#tg-notify").value, menu: $("#tg-menu").value, daily: $("#tg-daily").checked, daily_time: $("#tg-dtime").value || "20:00", send_video: $("#tg-sendvid").checked },
       search: { brave_key: $("#s-brave").value, pexels_key: $("#s-pexels").value.trim(), pixabay_key: $("#s-pixabay").value.trim() }, youtube: { client_id: $("#y-id").value.trim(), client_secret: $("#y-secret").value.trim() } };
   };
   const saveAll = async () => {

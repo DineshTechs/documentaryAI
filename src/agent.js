@@ -751,6 +751,7 @@ async function executeTool(r, p, name, a) {
           }
         }
         if (res.ok) {
+          try { if (!res.reused) llm.recordVoice(used, String(l.text || '').length, p.id); } catch (_) {}
           meta[l.id] = sig(l, used);
           try { fs.mkdirSync(path.dirname(metaFile), { recursive: true }); fs.writeFileSync(metaFile, JSON.stringify(meta, null, 1)); } catch (_) {}
           out.push(`${l.id}: ${res.seconds} s${used !== order[0] ? ` (${name(used)})` : ''}`);

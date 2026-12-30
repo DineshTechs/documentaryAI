@@ -156,7 +156,7 @@ function settingsJson(req) {
   const models = new Map();
   for (const m of Object.values(months)) for (const k of Object.keys(m.by_model || {})) { const [pr, ...rest] = k.split(':'); models.set(k, [pr, rest.join(':')]); }
   for (const [pr, c] of Object.entries(store.getSetting('providers', {}) || {})) if (c && c.model) models.set(`${pr}:${c.model}`, [pr, c.model]);
-  out.usage = { months, prices: [...models.values()].filter(([, m]) => m).map(([pr, m]) => { const x = llm.priceFor(pr, m); return { provider: pr, model: m, price: x && x.p, source: x ? x.source : null }; }) };
+  out.usage = { today: llm.usageDay(), days: store.getSetting('usage_daily', {}) || {}, months, prices: [...models.values()].filter(([, m]) => m).map(([pr, m]) => { const x = llm.priceFor(pr, m); return { provider: pr, model: m, price: x && x.p, source: x ? x.source : null }; }) };
   out.system = { database: store.status(), node: process.version, version: require('../package.json').version, url: youtube.publicUrl(req),
     data_dir: config.DATA_DIR, films: store.projects().length, restart_needed: codeStamp() > STARTED_CODE + 1000, pid: process.pid, started: STARTED_AT };
   return out;

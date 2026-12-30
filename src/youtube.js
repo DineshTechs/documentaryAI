@@ -472,7 +472,7 @@ async function upload(p, root) {
     }
     if (fix.fixes.length) notes.push(`SEO: ${fix.fixes.join(', ')}`);
     if (Object.keys(fix.localizations).length) notes.push(`title also in ${Object.keys(fix.localizations).join(', ')}`);
-    store.saveMeta(pid, { upload_status: 'done' + (notes.length ? ` (${notes.join('; ')})` : '') });
+    store.saveMeta(pid, { upload_status: 'done' + (notes.length ? ` (${notes.join('; ')})` : ''), uploaded_at: new Date().toISOString() });
     if (p.idea_id) store.updateIdea(p.idea_id, { status: m.publish_at || status.privacyStatus === 'private' ? 'scheduled' : 'published' });
     store.addEvent(pid, 'system', `Uploaded to YouTube: https://youtu.be/${videoId}`);
   } catch (e) {

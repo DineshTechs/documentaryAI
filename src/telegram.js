@@ -31,7 +31,7 @@ const COMMANDS = [
   ['upload', 'Upload to YouTube'], ['ideas', 'Idea board'], ['idea', 'Add idea: /idea Title | notes'],
   ['brainstorm', 'AI ideas: /brainstorm theme'], ['makefilm', 'Film from idea: /makefilm 5'],
   ['plan', 'Release date: /plan 5 2026-12-10'], ['calendar', 'Upcoming releases'],
-  ['model', 'Show/set model: /model anthropic claude-opus-5-5'], ['models', 'Configured AI providers'], ['fixvisuals', 'Match pictures to every line, re-render'], ['explain', 'Expand into a fuller explainer'], ['link', 'Web app address (tunnel)'], ['app', 'Open the Studio app inside Telegram'], ['autopilot', 'Autopilot: status · on · off · run'], ['help', 'All commands'],
+  ['model', 'Show/set model: /model anthropic claude-opus-5-5'], ['models', 'Configured AI providers'], ['fixvisuals', 'Match pictures to every line, re-render'], ['explain', 'Expand into a fuller explainer'], ['link', 'Web app address (tunnel)'], ['app', 'Open the Studio app inside Telegram'], ['usage', 'AI tokens & voice used: today, month, or /usage 19'], ['daily', 'Send the daily summary now'], ['autopilot', 'Autopilot: status · on · off · run'], ['help', 'All commands'],
 ];
 
 const HELP = `<b>Documentary Studio bot</b>
@@ -41,6 +41,7 @@ const HELP = `<b>Documentary Studio bot</b>
 /new Title | topic | 480 | 16:9 | Hindi: create and start a film (length in seconds; default 8 min)
 /short Title | topic | 60 | Hinglish: create a vertical YouTube Short
 /status: what's running and what needs you
+/usage: AI tokens and voice used (today, this month, or /usage 3 for one film) · /daily: today's summary now
 
 <b>Agent</b> (acts on the active film, or put the film number first)
 /approve [note] · /changes what to change
@@ -426,7 +427,8 @@ H.video = async (c, a) => {
   if (!f || !fs.existsSync(f)) f = latestFiles(pid, (x) => /\.(mp4|mov)$/i.test(x), 1)[0];
   if (!f) return send(c, 'No video rendered yet.');
   await send(c, `🎬 Sending <code>${e(path.relative(rootOf(pid), f))}</code> (${fmtSize(fs.statSync(f).size)})…`);
-  await sendFile(c, f, `#${pid} ${e(p.title)}`);
+  if (p.final_video && f === path.join(rootOf(pid), p.final_video) && fs.statSync(f).size > MAX_SEND) await sendFilm(c, pid);
+  else await sendFile(c, f, `#${pid} ${e(p.title)}`);
   if (p.final_srt && fs.existsSync(path.join(rootOf(pid), p.final_srt))) await sendFile(c, path.join(rootOf(pid), p.final_srt), null, 'document');
 };
 H.stills = async (c, a) => {
@@ -623,6 +625,115 @@ async function handleCallback(q) {
   } catch (err) { await send(chat, `⚠️ ${e(err.message)}`); }
 }
 
+// ---------------------------------------------------------------- AI usage, Telegram copy of a film, daily summary
+const kfmt = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n || 0));
+const VOICE_NAME = { aiawaaz: 'AI Awaaz', elevenlabs: 'ElevenLabs', openai: 'OpenAI', edge: 'Microsoft Edge' };
+function usageLines(u, voice) {
+  const out = [];
+  if (u && u.calls) {
+    out.push(`🤖 AI: ${u.calls} calls · ${kfmt(u.in + (u.cache_read || 0))} tokens in · ${kfmt(u.out)} out${u.cost ? ` · $${u.cost.toFixed(3)}` : ' · $0 (free)'}${u.unpriced_calls ? ` (+${u.unpriced_calls} calls without a price)` : ''}`);
+    const top = Object.entries(u.by_model || {}).sort((a, b) => (b[1].in + b[1].out) - (a[1].in + a[1].out)).slice(0, 4);
+    for (const [k, m] of top) out.push(`   · ${e(k)}: ${m.calls} calls, ${kfmt(m.in + (m.cache_read || 0) + m.out)} tokens${m.cost ? `, $${m.cost.toFixed(3)}` : ''}`);
+  } else out.push('🤖 AI: no calls');
+  const v = Object.entries(voice || {}).map(([k, x]) => `${VOICE_NAME[k] || k} ${kfmt(typeof x === 'number' ? x : x.chars)} chars${x && x.lines ? ` (${x.lines} lines)` : ''}`);
+  out.push(`🎙 Voice: ${v.join(' · ') || 'none'}`);
+  return out;
+}
+
+// Telegram bots can send at most 50 MB: films are bigger, so a light copy (480p or 360p) is made for Telegram
+const tgCopyName = (src) => src.replace(/\.mp4$/i, '') + '.telegram.mp4';
+const copying = new Map(); // one copy at a time per film, shared by every chat that gets it
+function telegramCopy(root, src) {
+  const k = path.join(root, src);
+  if (!copying.has(k)) copying.set(k, makeTelegramCopy(root, src).finally(() => copying.delete(k)));
+  return copying.get(k);
+}
+async function makeTelegramCopy(root, src) {
+  const ff = require('./renderer/ffmpeg');
+  const inp = path.join(root, src), out = path.join(root, tgCopyName(src));
+  try { if (fs.statSync(out).mtimeMs >= fs.statSync(inp).mtimeMs && fs.statSync(out).size < MAX_SEND) return out; } catch (_) {}
+  const secs = Math.max(10, await ff.duration(inp).catch(() => 600));
+  for (const share of [0.9, 0.72]) {
+    const total = Math.floor((45 * 8 * 1024 * share) / secs); // kbit/s for 45 MB
+    const video = total - 64;
+    if (video < 120) throw new Error(`the film is too long (${Math.round(secs / 60)} min) for a 50 MB Telegram copy`);
+    const h = video >= 700 ? 540 : video >= 400 ? 480 : 360;
+    const tmp = out + '.part.mp4';
+    await ff.run(['-i', inp, '-vf', `scale=-2:${h}`, '-c:v', 'libx264', '-preset', 'veryfast', '-b:v', `${video}k`, '-maxrate', `${Math.round(video * 1.3)}k`, '-bufsize', `${video * 2}k`,
+      '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '64k', '-ac', '1', '-movflags', '+faststart', tmp]);
+    if (fs.statSync(tmp).size < MAX_SEND) { fs.renameSync(tmp, out); return out; }
+    fs.unlinkSync(tmp);
+  }
+  throw new Error('the Telegram copy came out over 50 MB');
+}
+async function sendFilm(chat, pid) {
+  const p = store.getProject(pid);
+  const f = p && p.final_video && path.join(rootOf(pid), p.final_video);
+  if (!f || !fs.existsSync(f)) return;
+  if (fs.statSync(f).size <= MAX_SEND) return sendFile(chat, f, `#${pid} ${e(p.title)}`);
+  try {
+    const copy = await telegramCopy(rootOf(pid), p.final_video);
+    await sendFile(chat, copy, `#${pid} ${e(p.title)}\n(a lighter copy for Telegram; full quality: web app → Preview / download)`, 'video');
+  } catch (err) { await send(chat, `📦 The film is ${fmtSize(fs.statSync(f).size)}; I couldn't make a Telegram copy (${e(err.message)}). Download it from the web app.`); }
+}
+
+const dayOf = (sec) => llm.dayKey(new Date(sec * 1000));
+function dailyText(day = llm.dayKey()) {
+  const rows = store.projects();
+  const made = rows.filter((p) => dayOf(p.created) === day);
+  const finished = [], stopped = [];
+  for (const p of rows) {
+    if (p.updated && dayOf(p.updated) !== day && dayOf(p.created) !== day) continue;
+    const evs = store.getEvents(p.id).filter((x) => dayOf(x.created) === day);
+    if (evs.some((x) => x.kind === 'done')) finished.push(p);
+    else if (evs.some((x) => x.kind === 'error' && x.meta && x.meta.fatal) && !['done', 'running'].includes(p.status)) stopped.push(p);
+  }
+  const working = rows.filter((p) => agent.isRunning(p.id)), waiting = rows.filter((p) => p.status === 'awaiting_approval');
+  const ups = store.allMeta().filter((m) => /^done/.test(m.upload_status || '') && m.uploaded_at && dayOf(Date.parse(m.uploaded_at) / 1000) === day);
+  const list = (a) => a.slice(0, 6).map((p) => `#${p.id} ${e(p.title)}`).join(', ') + (a.length > 6 ? ` +${a.length - 6} more` : '');
+  const u = llm.usageDay(day), month = (store.getSetting('usage_monthly', {}) || {})[new Date().toISOString().slice(0, 7)];
+  let next = '';
+  try { const ap = require('./autopilot').status(); if (ap.settings.enabled && ap.next) next = `\n🤖 Autopilot: next film ${new Date(ap.next).toLocaleString('en-IN', { timeZone: tzName(), dateStyle: 'medium', timeStyle: 'short' })}`; } catch (_) {}
+  const nice = new Date(`${day}T12:00:00Z`).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' });
+  return [`📅 <b>Daily summary · ${nice}</b>`, '',
+    `🎬 New films: ${made.length ? `${made.length} (${list(made)})` : 'none'}`,
+    `✅ Finished: ${finished.length ? `${finished.length} (${list(finished)})` : 'none'}`,
+    ups.length ? `▶️ Uploaded to YouTube: ${ups.length}` : null,
+    `🟡 Working now: ${working.length ? list(working) : 'none'}`,
+    `✋ Needs you: ${waiting.length ? list(waiting) : 'none'}`,
+    stopped.length ? `⚠️ Stopped with a problem: ${list(stopped)}` : null,
+    '', '<b>Today\'s usage</b>', ...usageLines(u, u && u.voice),
+    month ? `💰 This month: ${month.calls} AI calls · ${kfmt(month.in + (month.cache_read || 0) + month.out)} tokens · $${month.cost.toFixed(2)}` : null,
+    next || null].filter((x) => x != null).join('\n');
+}
+// once a day at the time set in Settings → Telegram (default 20:00), even if several copies of the app run
+async function dailyTick(force = false) {
+  if (!bot || !allowedIds().length) return false;
+  const c = cfg();
+  if (c.daily === false && !force) return false;
+  const day = llm.dayKey();
+  const hm = new Intl.DateTimeFormat('en-GB', { timeZone: tzName(), hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date());
+  if (!force && hm < (c.daily_time || '20:00')) return false;
+  if (!force) {
+    if ((state().daily_sent || '') >= day) return false;
+    try { fs.writeFileSync(path.join(config.DATA_DIR, `daily-${day}.lock`), String(process.pid), { flag: 'wx' }); } catch (_) { return false; } // another copy sends it
+    updateState((s) => { s.daily_sent = day; });
+    for (const f of fs.readdirSync(config.DATA_DIR)) if (/^daily-.*\.lock$/.test(f) && f !== `daily-${day}.lock`) { try { fs.unlinkSync(path.join(config.DATA_DIR, f)); } catch (_) {} }
+  }
+  await broadcast(dailyText(day), miniBtn('📱 Open Studio') ? kb([miniBtn('📱 Open Studio')]) : null);
+  return true;
+}
+H.usage = async (c, a) => {
+  const pidArg = a.trim();
+  if (pidArg) {
+    const pid = resolvePid(c, pidArg), p = store.getProject(pid);
+    return send(c, [`📊 <b>#${pid} ${e(p.title)}: usage</b>`, ...usageLines(p.usage, p.voice_usage)].join('\n'));
+  }
+  const u = llm.usageDay(), month = (store.getSetting('usage_monthly', {}) || {})[new Date().toISOString().slice(0, 7)];
+  await send(c, ['📊 <b>AI usage today</b>', ...usageLines(u, u && u.voice), '', '<b>This month</b>', ...usageLines(month, month && month.voice), '', 'One film: /usage 19 · Daily summary now: /daily'].join('\n'));
+};
+H.daily = async () => { await dailyTick(true); };
+
 // ---------------------------------------------------------------- notifications
 async function notifyEvent(ev) {
   if (!bot || !allowedIds().length) return;
@@ -642,8 +753,9 @@ async function notifyEvent(ev) {
         for (const f of files) if (!imgs.includes(f)) await sendFile(chat, f, null, /\.(mp4|mov)$/i.test(f) ? 'video' : 'document');
         setChat(chat, { active: pid });
       } else if (ev.kind === 'done') {
-        await send(chat, `🎬 <b>${line} is finished!</b>\n\n${mdToHtml(ev.text, 1500)}`, kb([btn('📝 Metadata', `md:${pid}`), btn('⬆ Upload to YouTube', `up:${pid}`)], appLinkRow(pid)));
-        if (p.final_video && fs.existsSync(path.join(rootOf(pid), p.final_video))) await sendFile(chat, path.join(rootOf(pid), p.final_video), `#${pid} ${e(p.title)}`);
+        const q = store.getProject(pid) || p;
+        await send(chat, `🎬 <b>${line} is finished!</b>\n\n${mdToHtml(ev.text, 1200)}\n\n<b>What it used</b>\n${usageLines(q.usage, q.voice_usage).join('\n')}`, kb([btn('📝 Metadata', `md:${pid}`), btn('⬆ Upload to YouTube', `up:${pid}`)], appLinkRow(pid)));
+        if (cfg().send_video !== false) sendFilm(chat, pid).catch(() => {}); // the copy takes a few minutes: don't hold up the other messages
       } else if (ev.kind === 'error') {
         // only errors that stopped the work and need you (retry / resume); the agent handles the minor ones itself
         if (meta.minor && level !== 'all') continue;
@@ -748,6 +860,7 @@ function start() {
   require('./tunnel').watch((u) => { broadcast(`🌐 The web app is online at a new address:\n${u}\n\n(Send /link any time to get it again.)`, kb([btn('Open the web app', null, u)])).catch(() => {}); });
   configure();
   setInterval(configure, 20000).unref();
+  setInterval(() => { dailyTick().catch(() => {}); }, 60000).unref();
 }
 
 async function sendTest() {
@@ -756,4 +869,4 @@ async function sendTest() {
   await broadcast('👋 Test message from Documentary Studio. Notifications are working.');
 }
 
-module.exports = { verifyWebApp, notifyEvent, start, configure, publicStatus, newPairCode, removeUser, sendTest, handleWebhook, handleUpdate, _set: (b) => { bot = b; }, STATUS, TG, zonedToUtc };
+module.exports = { dailyText, dailyTick, telegramCopy, verifyWebApp, notifyEvent, start, configure, publicStatus, newPairCode, removeUser, sendTest, handleWebhook, handleUpdate, _set: (b) => { bot = b; }, STATUS, TG, zonedToUtc };

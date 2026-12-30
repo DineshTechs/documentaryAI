@@ -421,6 +421,8 @@ function recordUsage(res, pid = null) {
   addTo(m, res.usage, c); m.by_model[key] = addTo(m.by_model[key] || blankUsage(), res.usage, c);
   const months = Object.keys({ ...all, [month]: m }).sort().slice(-12); // keep a year
   store.setSetting('usage_monthly', Object.fromEntries(months.map((k) => [k, k === month ? m : all[k]])));
+  // the day's total too (in the Telegram time zone), for the daily summary; kept for 62 days
+  bumpDay((d) => { addTo(d, res.usage, c); d.by_model[key] = addTo(d.by_model[key] || blankUsage(), res.usage, c); });
   if (pid != null) {
     const p = store.getProject(pid);
     if (p) {
@@ -431,6 +433,32 @@ function recordUsage(res, pid = null) {
   }
   return c.cost;
 }
+
+// The local date (YYYY-MM-DD) in the Telegram time zone (where the daily summary is sent), else Asia/Kolkata
+function dayKey(at = new Date()) {
+  const tz = ((store.getSetting('telegram', {}) || {}).timezone) || 'Asia/Kolkata';
+  try { return new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(at); }
+  catch (_) { return at.toISOString().slice(0, 10); }
+}
+function bumpDay(fn, day = dayKey()) {
+  const all = store.getSetting('usage_daily', {}) || {};
+  const d = all[day] || { ...blankUsage(), by_model: {}, voice: {} };
+  d.by_model = d.by_model || {}; d.voice = d.voice || {};
+  fn(d);
+  const days = Object.keys({ ...all, [day]: d }).sort().slice(-62);
+  store.setSetting('usage_daily', Object.fromEntries(days.map((k) => [k, k === day ? d : all[k]])));
+}
+// Narration made by a voice service: characters per provider (ElevenLabs and AI Awaaz bill by characters)
+function recordVoice(provider, chars, pid = null) {
+  chars = Math.max(0, Math.round(+chars || 0));
+  if (!chars || !provider) return;
+  bumpDay((d) => { const v = d.voice[provider] || { chars: 0, lines: 0 }; v.chars += chars; v.lines += 1; d.voice[provider] = v; });
+  const month = new Date().toISOString().slice(0, 7);
+  const all = store.getSetting('usage_monthly', {}) || {};
+  if (all[month]) { const v = (all[month].voice = all[month].voice || {}); v[provider] = (v[provider] || 0) + chars; store.setSetting('usage_monthly', all); }
+  if (pid != null) { const p = store.getProject(pid); if (p) { const v = { ...(p.voice_usage || {}) }; v[provider] = (v[provider] || 0) + chars; store.updateProject(pid, { voice_usage: v }); } }
+}
+const usageDay = (day = dayKey()) => (store.getSetting('usage_daily', {}) || {})[day] || null;
 
 // One-shot JSON answer (metadata, ideas). Tests may replace this function.
 const api = {
@@ -448,4 +476,4 @@ const api = {
   },
 };
 
-module.exports = Object.assign(api, { PROVIDERS, LLMError, providerConfig, defaultProviderModel, toAnthropic, toOpenAI, parseJson, listModels, chain, priorityList, modelFor, hasAccess, providerStatus, safeId, recordUsage, costOf, priceFor, PRICE_TABLE });
+module.exports = Object.assign(api, { PROVIDERS, LLMError, providerConfig, defaultProviderModel, toAnthropic, toOpenAI, parseJson, listModels, chain, priorityList, modelFor, hasAccess, providerStatus, safeId, recordUsage, recordVoice, usageDay, dayKey, costOf, priceFor, PRICE_TABLE });
