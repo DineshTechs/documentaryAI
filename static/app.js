@@ -1069,15 +1069,15 @@ async function initTrends() {
 function drawTrends(d) {
   const out = $("#tr-out"); if (!out) return;
   const age = Math.round((Date.now() - d.at) / 60000);
-  const src = { google: "Google Trends", wikipedia: "Wikipedia", anniversary: "Anniversary", youtube: "YouTube", theme: "Your theme" };
+  const src = { google: "Google Trends", news: "Google News", wikipedia: "Wikipedia", anniversary: "Anniversary", youtube: "YouTube", theme: "Your theme" };
   const errs = Object.entries(d.errors || {}).filter(([k]) => k !== "youtube" || !/not connected/.test(d.errors.youtube));
   out.innerHTML = `<div class="hint" style="margin:4px 0 10px">${d.ideas.length} ideas · ${d.geo}${d.theme ? ` · “${esc(d.theme)}”` : ""} · ${age < 2 ? "just now" : `${age} min ago`} <a href="#" id="tr-ref">↻ refresh</a>${errs.length ? ` · <span class="warn">couldn't read ${errs.map(([k]) => k).join(", ")}</span>` : ""}${(d.errors || {}).youtube && /not connected/.test(d.errors.youtube) ? ` · connect YouTube in Settings to include YouTube trends` : ""}</div>
     <div class="tr-grid">${d.ideas.map((i, k) => `<div class="tr-card"><div class="tr-top"><span class="tr-score s${i.score >= 8 ? "hi" : i.score >= 6 ? "mid" : "lo"}">${i.score}/10</span><span class="tr-src">${esc(src[i.source] || i.source || "")}${i.lifespan ? ` · ${esc(i.lifespan)}` : ""}</span></div>
       <b>${esc(i.title)}</b><p>${esc(i.topic || "")}</p>
       ${i.why_now ? `<div class="hint">⏰ ${esc(i.why_now)}</div>` : ""}${i.visuals ? `<div class="hint">🖼 ${esc(i.visuals)}</div>` : ""}${i.hook ? `<div class="hint">🎣 “${esc(i.hook)}”</div>` : ""}
       <div class="tr-acts"><button class="sm" data-save="${k}">＋ Save idea</button><button class="sm primary" data-film="${k}">🎞 Make film</button></div></div>`).join("")}</div>
-    <details class="tr-raw"><summary>Raw trends</summary><div class="tr-cols">
-      ${[["Google Trends", (d.raw.google || []).map((x) => [x.title + (x.traffic ? ` · ${x.traffic}` : ""), x.url])], ["Wikipedia most read", (d.raw.wikipedia || []).map((x) => [`${x.title} · ${(x.views || 0).toLocaleString()}`, x.url])],
+    <details class="tr-raw" open><summary>🔥 Trending right now</summary><div class="tr-cols">
+      ${[["Google News (top stories)", (d.raw.news || []).map((x) => [x.title + (x.source ? ` · ${x.source}` : ""), x.url])], ["Google Trends", (d.raw.google || []).map((x) => [x.title + (x.traffic ? ` · ${x.traffic}` : ""), x.url])], ["Wikipedia most read", (d.raw.wikipedia || []).map((x) => [`${x.title} · ${(x.views || 0).toLocaleString()}`, x.url])],
          ["Anniversaries (7 days)", (d.raw.anniversaries || []).map((x) => [`${x.date.slice(5)} · ${x.years} yrs: ${x.title}`, x.url])], ["YouTube", (d.raw.youtube || []).map((x) => [`${x.title} — ${x.channel}`, x.url])]]
         .map(([t, rows]) => `<div><h4>${t}</h4>${rows.length ? `<ol>${rows.slice(0, 25).map(([a, u]) => `<li>${u ? `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(a)}</a>` : esc(a)}</li>`).join("")}</ol>` : `<div class="hint">—</div>`}</div>`).join("")}</div></details>`;
   $("#tr-ref").onclick = (e) => { e.preventDefault(); window._trRefresh && window._trRefresh(); };

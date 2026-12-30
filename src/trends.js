@@ -28,6 +28,28 @@ async function googleTrends(geo) {
   })).filter((x) => x.title);
 }
 
+// Google News top stories for the region (English + the region's main language): what people are reading about today
+const NEWS_LANGS = { IN: ['en-IN', 'hi'], PK: ['en-PK', 'ur'], BD: ['en-BD', 'bn'], NP: ['en-NP', 'ne'], AE: ['en-AE', 'ar'], JP: ['ja'], DE: ['de'], FR: ['fr'], BR: ['pt-BR'] };
+async function googleNews(geo) {
+  const out = [], seen = new Set();
+  for (const hl of NEWS_LANGS[geo] || ['en-' + geo]) {
+    const base = hl.split('-')[0];
+    try {
+      const xml = await get(`https://news.google.com/rss?hl=${hl}&gl=${geo}&ceid=${geo}:${base}`, { json: false });
+      for (const it of (xml.match(/<item>[\s\S]*?<\/item>/g) || []).slice(0, 25)) {
+        const full = tag(it, 'title'); const src = tag(it, 'source');
+        const title = src && full.endsWith(` - ${src}`) ? full.slice(0, -src.length - 3) : full;
+        const k = title.toLowerCase().slice(0, 60);
+        if (!title || seen.has(k)) continue; seen.add(k);
+        const when = Date.parse(tag(it, 'pubDate'));
+        if (when && Date.now() - when > 3 * 86400e3) continue; // only the last 3 days
+        out.push({ title, source: src, when: when ? new Date(when).toISOString() : '', url: tag(it, 'link') });
+      }
+    } catch (e) { if (!out.length && hl === (NEWS_LANGS[geo] || ['en-' + geo]).slice(-1)[0]) throw e; }
+  }
+  return out.slice(0, 40);
+}
+
 const SKIP_WIKI = /^(Main_Page|Special:|Wikipedia:|Portal:|File:|Help:|Talk:|User:|Template:|Category:|मुखपृष्ठ|विशेष:|XXX|Cleopatra_\(TV)/;
 async function wikipediaTop(lang) {
   // yesterday's list appears a few hours after midnight UTC; fall back one more day
@@ -102,16 +124,17 @@ async function find({ geo = 'IN', lang = 'en', theme = '', refresh = false } = {
 
   const errors = {};
   const run = async (name, fn) => { try { return await fn(); } catch (e) { errors[name] = e.message; return []; } };
-  const [google, wiki, wikiEn, days, yt] = await Promise.all([
+  const [google, news, wiki, wikiEn, days, yt] = await Promise.all([
     run('google', () => googleTrends(geo)),
+    run('news', () => googleNews(geo)),
     run('wikipedia', () => wikipediaTop(lang)),
     lang !== 'en' ? run('wikipedia_en', () => wikipediaTop('en')) : Promise.resolve([]),
     run('anniversaries', () => anniversaries(lang === 'hi' ? 'en' : lang, geo)), // the Hindi feed is thin
     run('youtube', () => youtubePopular(geo, theme)),
   ]);
-  const raw = { google, wikipedia: [...wiki, ...wikiEn.slice(0, 15)], anniversaries: days, youtube: yt || [] };
+  const raw = { google, news, wikipedia: [...wiki, ...wikiEn.slice(0, 15)], anniversaries: days, youtube: yt || [] };
   if (yt === null) errors.youtube = 'not connected (optional)';
-  if (!google.length && !raw.wikipedia.length && !days.length && !(yt || []).length)
+  if (!google.length && !news.length && !raw.wikipedia.length && !days.length && !(yt || []).length)
     throw new Error(`Could not read any trend source: ${Object.entries(errors).map(([k, v]) => `${k}: ${v}`).join('; ')}`);
 
   const ch = store.getSetting('channel', {}) || {};
@@ -120,7 +143,7 @@ async function find({ geo = 'IN', lang = 'en', theme = '', refresh = false } = {
   const made = (store.projects() || []).map((p) => p.title).slice(0, 40);
   const ideas = store.ideas().map((i) => i.title).slice(0, 60);
   const list = (a, f) => a.map((x, i) => `${i + 1}. ${f(x)}`).join('\n') || '(none)';
-  const prompt = `Find the best DOCUMENTARY ideas in today's trends for this YouTube channel.
+  const prompt = `Find the best DOCUMENTARY ideas in TODAY'S trends for this YouTube channel.
 Channel: ${ch.name || '(unnamed)'}. Style/audience: ${ch.style || ch.description || 'narrated cinematic documentaries'}.
 Viewers: people in ${REGION}, watching in ${chLang}. Pick what THEY search for and care about: at least two thirds of the ideas must be about
 ${REGION} or have a clear ${REGION} angle (its people, history, economy, science, neighbours, or how a world event affects it).
@@ -131,6 +154,13 @@ A good documentary idea is not the news itself: it is the story BEHIND a trend t
 with enough background for 8-15 minutes and archive pictures, maps or documents to show. Skip gossip, match scores, lottery
 results, exam results, film box office and anything that is only a short news item. Do not exploit tragedies; for sensitive
 news, the angle must be explanatory and fair. Do not repeat these films/ideas: ${JSON.stringify([...made, ...ideas].slice(0, 80))}
+
+The creator wants CURRENT topics: what people in the region are searching, reading and watching right now. At least 9 of the
+ideas must come from the Google Trends, Google News, Wikipedia or YouTube lists below (source google|news|wikipedia|youtube);
+at most 1 from the anniversaries list, and only if it is about the viewers' own country.
+
+GOOGLE NEWS TOP STORIES (last 3 days):
+${list(news.slice(0, 40), (x) => `${x.title}${x.source ? ` (${x.source})` : ''}`)}
 
 GOOGLE TRENDS (searches today):
 ${list(google, (x) => `${x.title}${x.traffic ? ` (${x.traffic} searches)` : ''}${x.news.length ? ` — news: ${x.news.join(' | ')}` : ''}`)}
@@ -150,15 +180,16 @@ Write "hook" in ${chLang} (it is the first line of the narration); title, topic 
 
 Return 10-12 ideas, best first, as JSON:
 {"ideas": [{"title": "catchy YouTube title (max 70 chars)", "topic": "the film's topic and angle in 1-2 sentences",
-"why_now": "which trend makes it timely and how long it will stay interesting", "source": "google|wikipedia|anniversary|youtube|theme",
+"why_now": "which trend makes it timely and how long it will stay interesting", "source": "google|news|wikipedia|anniversary|youtube|theme",
 "trend": "the trend item it comes from", "score": 1-10 (documentary potential x timeliness), "lifespan": "days|weeks|evergreen",
 "visuals": "what archive pictures, maps or documents exist", "hook": "the opening line of the film"}]}`;
   const j = await llm.completeJson(prompt, 'You are a documentary channel strategist. Reply with JSON only.');
   const out = ((j && j.ideas) || []).filter((i) => i && i.title).slice(0, 12)
-    .map((i) => ({ ...i, score: Math.max(1, Math.min(10, Math.round(+i.score || 5))) }));
+    .map((i) => ({ ...i, score: Math.max(1, Math.min(10, Math.round(+i.score || 5))) }))
+    .filter((i, k, all) => i.source !== 'anniversary' || all.slice(0, k).filter((x) => x.source === 'anniversary').length < 1);
   const res = { key, at: Date.now(), geo, lang, theme, ideas: out, raw, errors };
   store.setSetting('trends_cache', res);
   return res;
 }
 
-module.exports = { find, googleTrends, wikipediaTop, anniversaries, _decode: decode };
+module.exports = { find, googleTrends, googleNews, wikipediaTop, anniversaries, _decode: decode };
