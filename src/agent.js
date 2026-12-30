@@ -997,6 +997,23 @@ async function loop(r) {
           continue;
         }
         if (name === 'finish') {
+          // "done" only when there really is a finished film: the agent sometimes calls finish right after the scenes
+          let vf = null, film = null;
+          try { vf = fs.statSync(safePath(p, a.video || 'out/final.mp4')); } catch (_) { vf = null; }
+          try { film = fs.statSync(safePath(p, 'film.json')); } catch (_) { film = null; }
+          const real = vf && vf.isFile() && vf.size > 1048576 && /\.mp4$/i.test(a.video || '') && (!film || vf.mtimeMs >= film.mtimeMs - 60000);
+          if (!real) {
+            r.badFinish = (r.badFinish || 0) + 1;
+            const why = !vf ? `${a.video || 'the video'} does not exist` : vf.size <= 1048576 ? `${a.video} is too small to be a film` : `${a.video} is older than the latest film.json`;
+            store.addMessage(pid, { role: 'tool', tool_call_id: tc.id, name, content: `NOT DONE: ${why}. The film is not rendered yet. Go on with the workflow: review_visuals if needed, render_draft, then render_final; call finish only after render_final succeeded, with the video path it gave.` });
+            store.addEvent(pid, 'system', `The agent tried to finish but there is no rendered film yet (${why}): it goes on to rendering.`, { minor: true });
+            if (r.badFinish >= 3) {
+              store.updateProject(pid, { status: 'idle' });
+              store.addEvent(pid, 'error', 'The agent kept saying the film is finished, but it was never rendered. Paused. Press Resume, or send "render the final film".', { fatal: true });
+              return;
+            }
+            continue;
+          }
           store.updateProject(pid, { final_video: a.video, final_srt: a.srt || null, stage: 'done', status: 'done' });
           store.addEvent(pid, 'done', a.summary || 'Film finished', a);
           store.addMessage(pid, { role: 'tool', tool_call_id: tc.id, name, content: 'Recorded. The user will review the final film.' });

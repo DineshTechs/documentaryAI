@@ -627,6 +627,15 @@ function listen(port = config.PORT, host = config.HOST) {
     console.log(`Database: ${st.backend}${st.db && st.backend === 'mongodb' ? ` (${st.db})` : ''}${st.error ? ` - ${st.error}` : ''}`);
     // agents don't survive a restart; mark them so the UI offers "Resume"
     for (const p of store.projects()) if (p.status === 'running') store.updateProject(p.id, { status: 'stopped' });
+    // films marked "done" whose video was never rendered: back to the render stage, so Resume renders them
+    for (const p of store.projects()) {
+      if (p.status !== 'done' || !p.final_video) continue;
+      let ok = false; try { ok = fs.statSync(path.join(agent.projectRoot(p), p.final_video)).size > 1048576; } catch (_) {}
+      if (!ok) {
+        store.updateProject(p.id, { status: 'stopped', stage: 'review', final_video: null });
+        store.addEvent(p.id, 'system', `This film was marked finished, but ${p.final_video} was never rendered. Press Resume to check the pictures and render it.`);
+      }
+    }
     start();
   });
   const shutdown = () => { store.close().catch(() => {}).finally(() => process.exit(0)); setTimeout(() => process.exit(0), 5000).unref(); };
