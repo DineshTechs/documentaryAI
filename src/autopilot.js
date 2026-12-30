@@ -193,7 +193,22 @@ async function uploadNow(pid) {
   await youtube.accessToken(); // throws when YouTube isn't connected
   const s = settings();
   if (['private', 'unlisted', 'public'].includes(s.upload)) youtube.saveMeta(pid, { privacy: s.upload });
-  if (youtube.startUpload(p, agent.projectRoot(p))) log(pid, `uploading to YouTube as ${s.upload}.`);
+  const root = agent.projectRoot(p);
+  // SEO before publishing: title, description, tags, chapters, hashtags, second-language title (the upload repeats this
+  // check), and a custom thumbnail, which you would otherwise pick by hand
+  try {
+    const before = await youtube.seoReport(p, root).catch(() => ({ score: 0 }));
+    await youtube.fixSeo(p, root);
+    const t = (store.getMeta(pid) || {}).thumbnail_path;
+    if (p.aspect !== '9:16' && (!t || !fs.existsSync(path.join(root, t)))) {
+      log(pid, 'designing a thumbnail before the upload.', { minor: true });
+      await youtube.designThumbnails(p, root).catch((e) => log(pid, `could not design a thumbnail (${String(e.message).slice(0, 140)}); YouTube will pick a frame.`, { minor: true }));
+    }
+    const after = await youtube.seoReport(p, root);
+    const todo = after.checks.filter((c) => !c.ok).map((c) => c.msg).slice(0, 4);
+    log(pid, `SEO checked before publishing: score ${after.score}/100 (was ${before.score} before the fixes)${todo.length ? `; still open: ${todo.join('; ')}` : ''}.`, { notify: true });
+  } catch (e) { log(pid, `SEO check failed (${String(e.message).slice(0, 160)}); the upload fixes what it can.`, { minor: true }); }
+  if (youtube.startUpload(p, root)) log(pid, `uploading to YouTube as ${s.upload}.`);
 }
 
 // every minute: start a scheduled film, approve stories nobody answered, resume films that stopped
