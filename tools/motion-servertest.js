@@ -15,7 +15,7 @@ const ff = require('../src/renderer/ffmpeg');
 const { registerMotionFonts, font } = require('../src/motion/fonts');
 
 const arg = (name, def) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : def; };
-const W = 1080, H = 1920, FPS = 30, SECS = +arg('seconds', 5), THREADS = String(arg('threads', 2));
+const W = 1080, H = 1920, FPS = 30, SECS = +arg('seconds', 5), THREADS = String(arg('threads', 2)), PRESET = arg('preset', 'veryfast'), CRF = String(arg('crf', 20));
 const OUT = path.resolve(__dirname, '..', 'data', 'motion-test');
 fs.mkdirSync(OUT, { recursive: true });
 
@@ -73,7 +73,7 @@ async function main() {
   fs.writeFileSync(path.join(OUT, 'servertest-hindi.png'), canvas.toBuffer('image/png'));
 
   const args = ['-hide_banner', '-y', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${W}x${H}`, '-r', String(FPS), '-i', '-',
-    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', '-threads', THREADS, '-movflags', '+faststart', tmp];
+    '-c:v', 'libx264', '-preset', PRESET, '-crf', CRF, '-pix_fmt', 'yuv420p', '-threads', THREADS, '-movflags', '+faststart', tmp];
   const t0 = Date.now();
   const p = ff.spawnSafe(bin, args, { stdio: ['pipe', 'ignore', 'pipe'] });
   let err = ''; p.stderr.on('data', (d) => { err += d; });
@@ -84,10 +84,12 @@ async function main() {
   for (let i = 0; i < total; i++) {
     const a = Date.now();
     frame(c, i / FPS);
-    const buf = c.getImageData(0, 0, W, H).data; // raw RGBA, 8.3 MB, reused by ffmpeg straight away
+    // raw RGBA (8.3 MB): canvas.data() is the pixel memory itself; copied once so the next frame can be drawn while
+    // ffmpeg still reads this one
+    const buf = Buffer.from(typeof canvas.data === 'function' ? canvas.data() : c.getImageData(0, 0, W, H).data);
     drawMs += Date.now() - a;
     const b = Date.now();
-    if (!p.stdin.write(Buffer.from(buf.buffer, buf.byteOffset, buf.byteLength))) await new Promise((r) => p.stdin.once('drain', r)); // backpressure
+    if (!p.stdin.write(buf)) await new Promise((r) => p.stdin.once('drain', r)); // backpressure
     waitMs += Date.now() - b;
     if (i % 30 === 0) { sample(p.pid); process.stdout.write(`\r  frame ${i}/${total}`); }
   }
@@ -105,6 +107,7 @@ Motion graphics server test
   render time:    ${secs.toFixed(1)} s for ${SECS} s of video  (${(total / secs).toFixed(1)} frames/s, ${(secs / SECS).toFixed(2)}x real time)
   drawing:        ${(drawMs / total).toFixed(1)} ms per frame;  waiting for ffmpeg: ${(waitMs / total).toFixed(1)} ms per frame
   peak memory:    node ${mb(peakNode)}${peakFf ? `, ffmpeg ${mb(peakFf)}` : ''}
+  encoder:        libx264 -preset ${PRESET} -crf ${CRF} -threads ${THREADS}
   machine:        ${os.cpus().length} CPU(s), ${mb(os.totalmem())} RAM, node ${process.version}, ffmpeg ${bin}
   estimate:       a 45 s Short ≈ ${Math.round((secs / SECS) * 45)} s, an 8 min film ≈ ${Math.round((secs / SECS) * 480 / 60)} min`);
 }
