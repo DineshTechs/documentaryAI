@@ -1,0 +1,89 @@
+<!DOCTYPE html><meta charset=utf-8><style>
+@font-face{font-family:P;font-weight:700;src:local("Poppins Bold")}
+@font-face{font-family:P;font-weight:500;src:local("Poppins Medium")}
+body{margin:0;background:#111;display:grid;place-items:center;height:100vh}canvas{height:100vh;width:auto}</style><canvas id=c width=1080 height=1920></canvas><script>
+const c=document.getElementById('c').getContext('2d');
+const Y='#F6B319',K='#1B1A3A',W='#FFF6E0',R='#E4432B',G='#0E7C6B',M='#BFE3CF';
+const cl=(x,a=0,b=1)=>Math.min(b,Math.max(a,x)),lerp=(a,b,p)=>a+(b-a)*p;
+const out=p=>1-Math.pow(1-p,3),io=p=>p<.5?4*p*p*p:1-Math.pow(-2*p+2,3)/2;
+const back=p=>p<=0?0:p>=1?1:1+2.5*Math.pow(p-1,3)+1.5*Math.pow(p-1,2);
+const s=(t,a,d)=>cl((t-a)/d);
+function bg(col){c.fillStyle=col;c.fillRect(0,0,1080,1920)}
+function rr(x,y,w,h,r,f,st,lw){c.beginPath();c.roundRect(x,y,w,h,r);if(f){c.fillStyle=f;c.fill()}if(st){c.strokeStyle=st;c.lineWidth=lw;c.stroke()}}
+function tx(str,x,y,z,col,al='left',wt=700){c.font=`${wt} ${z}px P,Poppins`;c.textAlign=al;c.textBaseline='alphabetic';c.fillStyle=col;c.fillText(str,x,y)}
+// words rise in, one after another
+function words(str,x,y,z,col,t,t0,al='left',hi={}){c.font=`700 ${z}px P,Poppins`;const ws=str.split(' '),sp=c.measureText(' ').width;
+ const wd=ws.map(w=>c.measureText(w).width),tot=wd.reduce((a,b)=>a+b,0)+sp*(ws.length-1);let X=al=='center'?x-tot/2:x;
+ ws.forEach((w,i)=>{const p=out(s(t,t0+i*.13,.35));if(p>0){c.globalAlpha=p;tx(w,X,y+(1-p)*50,z,hi[i]||col);c.globalAlpha=1}X+=wd[i]+sp})}
+function chip(str,x,y,p,f,col){if(p<=0)return;c.save();c.translate(x,y);c.scale(p,p);c.font='700 46px P,Poppins';const w=c.measureText(str).width+72;rr(-w/2,-44,w,88,44,f);tx(str,0,17,46,col,'center');c.restore()}
+// the channel's character: a worried 100-rupee slip
+function note(x,y,k,rot,mood,t,val='100',legs=1){c.save();c.translate(x,y);c.rotate(rot);c.scale(k,k);const w=760,h=400;c.lineCap='round';c.lineJoin='round';
+ if(legs){c.strokeStyle=K;c.lineWidth=20;for(const d of[-1,1]){const q=Math.sin(t*9)*12*d;c.beginPath();c.moveTo(d*170,h/2);c.lineTo(d*170+q,h/2+90);c.lineTo(d*170+q+44,h/2+90);c.stroke()}}
+ rr(-w/2+16,-h/2+18,w,h,34,K);rr(-w/2,-h/2,w,h,34,M,K,12);rr(-w/2+34,-h/2+34,w-68,h-68,18,null,G,6);
+ c.strokeStyle='#8CCBB0';c.lineWidth=5;for(let i=0;i<12;i++){c.save();c.translate(-190,0);c.rotate(i*Math.PI/12);c.beginPath();c.ellipse(0,0,145,62,0,0,7);c.stroke();c.restore()}
+ c.fillStyle=W;c.beginPath();c.arc(-190,0,112,0,7);c.fill();c.lineWidth=9;c.strokeStyle=K;c.stroke();
+ const bl=(t%2.7)<.12?.1:1;c.fillStyle=K;for(const d of[-1,1]){c.beginPath();c.ellipse(-190+d*42,-18,14,20*bl,0,0,7);c.fill();
+  c.beginPath();c.lineWidth=9;const b=mood<0?-1:1;c.moveTo(-190+d*28,-58-(b<0?14:0));c.lineTo(-190+d*62,-58+(b<0?6:0));c.stroke()}
+ c.beginPath();c.lineWidth=10;c.moveTo(-226,44);c.quadraticCurveTo(-190,44+mood*36,-154,44);c.stroke();
+ tx('₹'+val,140,58,val.length>2?150:180,K,'center');c.restore()}
+function chai(x,y,k,rot=0,t=0){if(k<=0)return;c.save();c.translate(x,y);c.rotate(rot);c.scale(k,k);c.lineJoin='round';c.lineCap='round';
+ const g=(a,b,f)=>{c.beginPath();c.moveTo(-a,b);c.lineTo(a,b);c.lineTo(46,86);c.lineTo(-46,86);c.closePath();c.fillStyle=f;c.fill()};
+ g(64,-80,W);g(59,-42,'#B8642B');c.fillStyle='#E9A766';c.fillRect(-58,-46,116,14);
+ c.beginPath();c.moveTo(-64,-80);c.lineTo(-46,86);c.lineTo(46,86);c.lineTo(64,-80);c.closePath();c.strokeStyle=K;c.lineWidth=9;c.stroke();
+ c.lineWidth=7;c.globalAlpha=.55;for(const d of[-22,22]){c.beginPath();for(let i=0;i<=10;i++)c[i?'lineTo':'moveTo'](d+Math.sin(i*.7+t*4+d)*8,-98-i*5);c.stroke()}c.restore()}
+
+function S1(t){bg(Y);
+ c.save();c.translate(540,900);c.rotate(t*.04);c.fillStyle='#FBC746';for(let i=0;i<14;i++){c.rotate(Math.PI/7);c.beginPath();c.moveTo(0,0);c.lineTo(-150,1500);c.lineTo(150,1500);c.fill()}c.restore();
+ words('Aapka ₹100',90,370,128,K,t,-.35);words('chhota ho raha hai.',90,500,88,'#B3200C',t,1);
+ const k=lerp(1.12,.42,io(s(t,1.5,2.2)));
+ if(t>1.5){c.setLineDash([26,22]);rr(540-425,940-224,850,448,38,null,K,6);c.setLineDash([])}
+ note(540,940,k*back(.7+.3*s(t,0,.4)),Math.sin(t*5)*.02,t<1.5?1:-1,t);
+ words('Bina kharch kiye.',540,1400,80,K,t,2.7,'center')}
+
+function S2(t){bg(W);const F=5.2,later=s(t,F,.5);
+ if(t<F)chip('AAJ',540,290,back(s(t,.4,.4)),K,W);else chip('12 SAAL BAAD',540,290,back(s(t,F,.45)),R,W);
+ const pr=Math.round(lerp(10,20,io(s(t,F+.4,1.4))));
+ tx('1 chai',90,455,64,K,'left',500);tx('₹'+pr,990,468,110,pr>10?R:K,'right');
+ c.fillStyle=K;c.fillRect(90,510,900,8);
+ let n=0;for(let i=0;i<10;i++){const x=162+(i%5)*189,y=720+Math.floor(i/5)*290;const a=back(s(t,.8+i*.17,.35));if(t>.8+i*.17)n++;
+  const o=9-i,d=t-(F+.7+o*.26);
+  c.setLineDash([12,12]);if(i>4&&d>0)rr(x-58,y-86,116,176,14,null,'#C9BD9E',5);c.setLineDash([]);
+  if(i>4&&d>0){n--;if(d<1.2)chai(x+d*60,y-260*d+1500*d*d,1.12,d*2.5,t)}else chai(x,y,a*1.12,0,t)}
+ tx('₹100 =',90,1290,84,K);tx(n+' chai',990,1300,150,n<10&&t>F?R:G,'right');
+ words('Note wahi. Chai aadhi.',540,1450,80,K,t,8.1,'center',{3:R})}
+
+const val=y=>100*Math.pow(1.06,-y);
+function S3(t){bg(K);words('₹100 ki asli taakat',90,340,86,W,t,.4);
+ if(t>1){c.globalAlpha=s(t,1,.4);tx('agar mehngai 6% saalana ho',90,420,50,Y,'left',500);c.globalAlpha=1}
+ const X=y=>130+y/24*800,V=v=>1330-v/100*660,p=out(s(t,.7,.6));
+ c.strokeStyle='#4A4878';c.lineWidth=5;c.beginPath();c.moveTo(130,1330);c.lineTo(130+840*p,1330);c.stroke();
+ const yr=t<4.2?12*io(s(t,1.5,2)):12+12*io(s(t,4.8,1.8));
+ c.beginPath();c.moveTo(X(0),1330);for(let y=0;y<=yr+.001;y+=.1)c.lineTo(X(y),V(val(y)));c.lineTo(X(yr),1330);c.fillStyle='#2B2959';c.fill();
+ c.beginPath();for(let y=0;y<=yr+.001;y+=.1)c[y?'lineTo':'moveTo'](X(y),V(val(y)));c.strokeStyle=Y;c.lineWidth=16;c.lineCap='round';c.stroke();c.lineCap='butt';
+ [[0,'Aaj',1],[12,'12 saal',3.5],[24,'24 saal',6.6]].forEach(([y,l,a],i)=>{const q=back(s(t,a,.4));if(q<=0)return;tx(l,X(y)-(i==0?30:0)+(i==2?60:0),1405,48,W,i==0?'left':i==2?'right':'center',500);
+  c.fillStyle=R;c.beginPath();c.arc(X(y),V(val(y)),20*q,0,7);c.fill();
+  if(i==1){c.setLineDash([12,12]);c.strokeStyle=W;c.lineWidth=4;c.beginPath();c.moveTo(X(y),V(50)+30);c.lineTo(X(y),1325);c.stroke();c.setLineDash([])
+   if(t>4.6){c.globalAlpha=s(t,4.6,.4);tx('₹50',X(y)+24,1290,76,W);c.globalAlpha=1}}
+  if(i==2)tx('₹25',X(y)+45,1290,76,W,'right')});
+ const v=val(yr),k=.52*Math.sqrt(v/100);note(X(yr)+(yr<6?150-yr*10:yr<18?90:90-(yr-18)/6*110),V(v)-400*k,k,.12*Math.sin(t*8)*(yr>0&&yr<24?1:.2),-1,t,String(Math.round(v)))}
+
+function S4(t){bg(R);words('Yaad rakhne ka',90,360,84,W,t,.35);words('aasan formula',90,465,84,W,t,.7);
+ const it=[['72',290,.9],['÷',550,1.4],['6',810,1.7]];
+ it.forEach(([q,x,a])=>{const p=back(s(t,a,.4));if(p<=0)return;c.save();c.translate(x,800);c.scale(p,p);if(q!='÷')rr(q=='72'?-170:-130,-160,q=='72'?340:260,290,40,W);tx(q,0,74,220,q=='÷'?W:K,'center');c.restore()});
+ if(t>2){c.globalAlpha=s(t,2,.4);tx('mehngai %',810,1000,48,W,'center',500);c.globalAlpha=1}
+ const p=back(s(t,2.9,.5));if(p>0){c.save();c.translate(540,1210);c.scale(p,p);rr(-450,-140,900,270,50,Y);tx('= 12 saal',0,55,160,K,'center');c.restore()}
+ words('mein paisa aadha',540,1450,84,W,t,3.6,'center')}
+
+function S5(t){bg(Y);words('12 saal baad ₹100',90,340,92,K,t,.35);
+ const b=(x,v,col,l1,a)=>{const q=out(s(t,a,.5)),h=560*v/100;if(q<=0)return;c.setLineDash([16,14]);rr(x,560,390,560,30,null,K,5);c.setLineDash([]);
+  c.globalAlpha=q;rr(x,1120-h,390,h,30,col,K,10);tx('₹'+Math.round(v),x+195,1120-h/2+40,110,W,'center');tx(l1,x+195,1200,50,K,'center');c.globalAlpha=1};
+ if(t>.9){c.globalAlpha=s(t,.9,.4);tx('aaj ke hisaab se',90,415,50,K,'left',500);c.globalAlpha=1}
+ b(100,lerp(100,50,io(s(t,1.6,1.2))),R,'Locker mein',1);b(590,100,G,'6% par badha',3);
+ words('Sirf bachao mat.',540,1330,84,K,t,4.4,'center');words('Mehngai se tez badhao.',540,1435,76,'#B3200C',t,5.2,'center');
+ if(t>1){c.globalAlpha=.8;tx('Example: 6% saalana mehngai, tax ke bina',540,1530,36,K,'center',500);c.globalAlpha=1}}
+const SC=[[S1,4.6],[S2,10.6],[S3,8.6],[S4,6.2],[S5,8.5]];window.SC=SC.map(x=>x[1]);
+function draw(i,t){const p=s(t,0,.5);if(i&&p<1){c.save();SC[i-1][0](SC[i-1][1]);c.restore();c.save();c.beginPath();c.arc(540,960,1120*io(p)+.01,0,7);c.clip();SC[i][0](t);c.restore()}else SC[i][0](t)}
+window.shot=(i,t)=>{c.globalAlpha=1;c.setLineDash([]);draw(i,t);return document.getElementById('c').toDataURL('image/jpeg',.94).slice(23)}
+// Preview only: plays every scene in a loop when this file is opened in a browser.
+const t00=performance.now();(function loop(){let t=((performance.now()-t00)/1000)%window.SC.reduce((x,y)=>x+y,0),i=0;while(t>=window.SC[i]){t-=window.SC[i];i++}c.globalAlpha=1;c.setLineDash([]);draw(i,t);requestAnimationFrame(loop)})();
+</script>
