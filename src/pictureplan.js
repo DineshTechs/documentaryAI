@@ -94,12 +94,17 @@ Reply as JSON: {"subjects": [{"key": "short_id", "name": "Wright Flyer", "kind":
       if (cands.length < s.count - s.files.length) {
         try { cands.push(...(await media.openverseSearch(q, 10, tall ? 'tall' : '')).map((c) => ({ src: 'openverse', id: c.id, title: c.title, license: c.license }))); } catch (_) { /* */ }
       }
+      // still short: every other picture service that is set up, in turn (Unsplash, Pexels, Pixabay, NASA)
+      for (const prov of media.photoSourcesReady()) {
+        if (cands.length >= s.count - s.files.length) break;
+        try { cands.push(...(await media.photoSearch(prov, q, { tall, limit: 6 })).map((c) => ({ src: prov, id: c.id, title: c.title, license: c.license, cand: c }))); } catch (_) { /* next service */ }
+      }
       for (const c of cands) {
         if (s.files.length >= s.count) break;
         try {
           const have = c.src === 'commons' ? research.alreadyDownloaded(root, c.id) : null;
           const file = have && fs.existsSync(path.join(root, have)) ? have
-            : c.src === 'commons' ? (await research.commonsDownload(root, c.id)).file : (await media.openverseDownload(root, c.id)).file;
+            : c.src === 'commons' ? (await research.commonsDownload(root, c.id)).file : c.src === 'openverse' ? (await media.openverseDownload(root, c.id)).file : (await media.photoDownload(root, c.cand)).file;
           if (s.files.some((f) => f.file === file) || subjects.some((o) => o !== s && o.files.some((f) => f.file === file))) continue;
           s.files.push({ file, title: String(c.title || '').replace(/^File:/, ''), license: c.license || '', query: q });
           taken.add(file); got++;

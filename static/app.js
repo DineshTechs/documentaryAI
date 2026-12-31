@@ -768,6 +768,9 @@ async function tabPublish(el) {
     <hr>
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button id="m-save">Save</button>
       <button class="primary" id="m-upload" ${!p.final_video || !yt.connected ? "disabled" : ""}>⬆ Upload to YouTube</button>
+      ${p.final_video && p.aspect !== "9:16" ? `<button id="m-shorts" title="Cut 1-2 YouTube Shorts from this film's best moments (same voice and pictures)">✂ Make Shorts</button>` : ""}
+      ${(p.shorts || []).length ? `<span class="hint">Shorts: ${(p.shorts || []).map((x) => `<a href="#/films/${x}">#${x}</a>`).join(", ")}</span>` : ""}
+      ${p.short_of ? `<span class="hint">Short cut from <a href="#/films/${p.short_of}">film #${p.short_of}</a></span>` : ""}
       ${!p.final_video ? '<span class="hint">Available once the film is finished.</span>' : ""}</div>
     <div id="upstat"></div>`;
   const tl = () => ($("#tlen").textContent = `${$("#m-title").value.length}/100`); tl(); $("#m-title").oninput = tl;
@@ -799,6 +802,11 @@ async function tabPublish(el) {
   $$("[data-use]", el).forEach((b) => (b.onclick = (e) => act(b, async () => { await api(`/api/projects/${p.id}/thumbnail`, { method: "POST", body: { path: b.dataset.use } }); tabPublish(el); })));
   $("#t-up").onclick = () => $("#t-file").click();
   $("#t-file").onchange = () => act(null, async () => { await save(); const fd = new FormData(); fd.append("file", $("#t-file").files[0]); await api(`/api/projects/${p.id}/thumbnail`, { method: "POST", body: fd }); tabPublish(el); });
+  if ($("#m-shorts")) $("#m-shorts").onclick = (e) => act(e.target, async () => {
+    const n = prompt("How many Shorts? (1-3)", "1"); if (!n) return;
+    await api(`/api/projects/${p.id}/shorts`, { method: "POST", body: { count: +n || 1 } });
+    toast("Making Shorts: they appear in Films in a few minutes");
+  });
   $("#m-upload").onclick = (e) => act(e.target, async () => {
     const d = collect();
     if (!d.title) throw new Error("Add a title first");
@@ -1295,14 +1303,14 @@ async function autopilotPane(box) {
       <div><label for="ap-fmt">Format</label><select id="ap-fmt"><option value="480">Documentary · 8 min</option><option value="600">Documentary · 10 min</option><option value="300">Documentary · 5 min</option><option value="short">YouTube Short · 60 s</option></select></div></div>
     <div class="row"><div><label for="ap-apr">Approvals</label><select id="ap-apr"><option value="auto">Approve everything automatically, after an AI quality check</option><option value="story">I approve the story (by itself after the hours below)</option></select><div class="hint">The AI check reads each step (script, beats, pictures) and sends the agent back to fix real problems, such as the wrong language, missing parts or wrong facts, up to 2 times. Films you start yourself always wait for you.</div></div>
       ${field("ap-wait", "Approve the story by itself after (hours)", s.story_wait_h, { type: "number" })}
-      <div><label for="ap-up">Upload to YouTube when finished</label><select id="ap-up"><option value="schedule">Yes, scheduled: goes public at the time below (one film a day)</option><option value="private">Yes, as private (I publish it)</option><option value="unlisted">Yes, unlisted</option><option value="public">Yes, public</option><option value="off">No, I upload myself</option></select><label for="ap-ptime" style="margin-top:8px">Publish time (scheduled)</label><input id="ap-ptime" type="time" style="max-width:130px"></div></div>
+      <div><label for="ap-up">Upload to YouTube when finished</label><select id="ap-up"><option value="schedule">Yes, scheduled: goes public at the time below (one film a day)</option><option value="private">Yes, as private (I publish it)</option><option value="unlisted">Yes, unlisted</option><option value="public">Yes, public</option><option value="off">No, I upload myself</option></select><label for="ap-ptime" style="margin-top:8px">Publish time (scheduled)</label><input id="ap-ptime" type="time" style="max-width:130px"><label for="ap-shorts" style="margin-top:8px">Shorts from each film</label><select id="ap-shorts"><option value="0">None</option><option value="1">1 Short</option><option value="2">2 Shorts</option></select><div class="hint">Cut from the finished film's best moments (same voice and pictures), linked to the full video, and uploaded like the film: scheduled Shorts go out on the free evenings in between.</div></div></div>
     <div class="btnrow"><button class="primary" id="ap-save">Save autopilot</button></div>
     <h3>Recent autopilot films</h3>${st.runs.map((r) => `<div><a href="#/films/${r.pid}">#${r.pid} ${esc(r.title)}</a> <span class="pill ${esc(r.status)}">${esc(r.status)}</span> <span class="hint">${esc(r.why === "manual" ? "Make one now" : r.why)}</span></div>`).join("") || '<p class="hint">None yet.</p>'}
     <p class="hint" style="margin-top:14px">📱 Also in Telegram: the bot's <b>Studio</b> menu button opens this app inside Telegram (needs your https address), and /autopilot shows the status.</p>`;
-  $("#ap-src").value = s.source; $("#ap-apr").value = s.approve; $("#ap-up").value = s.upload; $("#ap-ptime").value = s.publish_time || "18:30";
+  $("#ap-src").value = s.source; $("#ap-apr").value = s.approve; $("#ap-up").value = s.upload; $("#ap-ptime").value = s.publish_time || "18:30"; $("#ap-shorts").value = String(s.shorts ?? 1);
   $("#ap-fmt").value = s.aspect === "9:16" ? "short" : String(s.duration_s); if (!$("#ap-fmt").value) $("#ap-fmt").value = "480";
   const body = () => { const short = $("#ap-fmt").value === "short"; return { days: $$(".ap-days input").filter((c) => c.checked).map((c) => +c.value), times: $("#ap-times").value, per_day: +$("#ap-per").value, tz: $("#ap-tz").value.trim(),
-    source: $("#ap-src").value, theme: $("#ap-theme").value.trim(), duration_s: short ? 60 : +$("#ap-fmt").value, aspect: short ? "9:16" : "16:9", approve: $("#ap-apr").value, story_wait_h: +$("#ap-wait").value, upload: $("#ap-up").value, publish_time: $("#ap-ptime").value || "18:30" }; };
+    source: $("#ap-src").value, theme: $("#ap-theme").value.trim(), duration_s: short ? 60 : +$("#ap-fmt").value, aspect: short ? "9:16" : "16:9", approve: $("#ap-apr").value, story_wait_h: +$("#ap-wait").value, upload: $("#ap-up").value, publish_time: $("#ap-ptime").value || "18:30", shorts: +$("#ap-shorts").value }; };
   $("#ap-save").onclick = (e) => act(e.target, async () => { await api("/api/autopilot", { method: "PUT", body: body() }); toast("Autopilot saved"); autopilotPane(box); });
   $("#ap-tog").onclick = (e) => act(e.target, async () => { await api("/api/autopilot", { method: "PUT", body: { ...body(), enabled: !s.enabled } }); toast(s.enabled ? "Autopilot off" : "Autopilot on"); autopilotPane(box); });
   $("#ap-run").onclick = (e) => act(e.target, async () => { const p = await api("/api/autopilot/run", { method: "POST" }); toast(`Autopilot started #${p.id}`); location.hash = `#/films/${p.id}`; });
@@ -1344,7 +1352,7 @@ async function viewSettings(section = "overview") {
     youtube: ytStatus.connected ? ["ok", `Connected: ${ytStatus.channel || "your channel"}`] : ["todo", "Not connected (needed only for auto-upload)"],
     telegram: tg.enabled && has(tg.bot_token) ? ["ok", "Enabled"] : ["todo", "Optional: control from your phone"],
     autopilot: ["todo", "Optional: make films on a schedule"],
-    research: ["ok", `${has(se.brave_key) ? "Brave Search" : "Wikipedia"} · video: Commons, Internet Archive, NASA${has(se.pexels_key) ? " + Pexels" : ""}${has(se.pixabay_key) ? " + Pixabay" : ""}`],
+    research: ["ok", `${has(se.brave_key) ? "Brave Search" : "Wikipedia"} · video: Commons, Internet Archive, NASA${has(se.pexels_key) ? " + Pexels" : ""}${has(se.pixabay_key) ? " + Pixabay" : ""} · photos: Commons, Openverse${has(se.unsplash_key) ? ", Unsplash" : ""}${has(se.pexels_key) ? ", Pexels" : ""}${has(se.pixabay_key) ? ", Pixabay" : ""}, NASA`],
     system: dbs.backend === "mongodb" && dbs.ok ? ["ok", `MongoDB (${dbs.db})`] : dbs.error ? ["need", `Database problem: ${dbs.error}`] : ["ok", "Local files"],
   };
   const dot = (k) => (status[k] ? `<i class="sdot ${status[k][0]}"></i>` : "");
@@ -1497,6 +1505,7 @@ async function viewSettings(section = "overview") {
       <h3>Video clips</h3>
       <p class="hint">Real moving footage between the photos keeps viewers watching. These work with <b>no key</b>: Wikimedia Commons videos, the Internet Archive (public-domain films and old newsreels) and NASA, plus Openverse photos. Optional extra stock b-roll: free keys from <a href="https://www.pexels.com/api/" target="_blank" rel="noopener">pexels.com/api</a> or <a href="https://pixabay.com/api/docs/" target="_blank" rel="noopener">pixabay.com/api/docs</a>.</p>
       <div class="row">${field("s-pexels", "Pexels API key", se.pexels_key, { type: "password" })}${field("s-pixabay", "Pixabay API key", se.pixabay_key, { type: "password" })}</div>
+      <div class="row">${field("s-unsplash", "Unsplash Access Key", se.unsplash_key, { type: "password" })}<div class="hint" style="align-self:end">Free at <a href="https://unsplash.com/developers" target="_blank" rel="noopener">unsplash.com/developers</a> → New Application → copy the <b>Access Key</b>. When Wikimedia Commons and Openverse have no picture for a line, Unsplash, Pexels, Pixabay and NASA are tried in turn (credits added automatically).</div></div>
     </section>
 
     <section class="spane" data-pane="system">
@@ -1669,7 +1678,7 @@ async function viewSettings(section = "overview") {
         edge_voice: $("#t-edvoice").value.trim(), edge_rate: $("#t-edrate").value.trim(),
         backups: $$("#t-blist [data-bk]").filter((c) => c.checked).map((c) => c.dataset.bk), fallback_mode: $("#t-bmode").value },
       telegram: { bot_token: $("#tg-token").value.trim(), enabled: $("#tg-on").checked, timezone: $("#tg-tz").value.trim() || "UTC", notify: $("#tg-notify").value, menu: $("#tg-menu").value, daily: $("#tg-daily").checked, daily_time: $("#tg-dtime").value || "20:00", send_video: $("#tg-sendvid").checked },
-      search: { brave_key: $("#s-brave").value, pexels_key: $("#s-pexels").value.trim(), pixabay_key: $("#s-pixabay").value.trim() }, youtube: { client_id: $("#y-id").value.trim(), client_secret: $("#y-secret").value.trim() } };
+      search: { brave_key: $("#s-brave").value, pexels_key: $("#s-pexels").value.trim(), pixabay_key: $("#s-pixabay").value.trim(), unsplash_key: $("#s-unsplash").value.trim() }, youtube: { client_id: $("#y-id").value.trim(), client_secret: $("#y-secret").value.trim() } };
   };
   const saveAll = async () => {
     const body = collect();

@@ -68,6 +68,84 @@ async function openverseDownload(projectDir, id, saveAs) {
   return { file: rel, bytes, ...credit };
 }
 
+// ---------------------------------------------------------------- stock & agency photos
+// Used when Commons and Openverse have nothing: Unsplash, Pexels and Pixabay (free keys in Settings → Research; all
+// three licences allow use in videos without asking), and NASA (no key). Each returns
+// {provider, id, title, author, width, height, page, url, license, licenseUrl, source}.
+const PHOTO_SOURCES = {
+  async unsplash(query, { tall, limit = 10 } = {}) {
+    const k = keys().unsplash_key; if (!k) return null;
+    const d = await getJson(`https://api.unsplash.com/search/photos?${new URLSearchParams({ query, per_page: String(limit), orientation: tall ? 'portrait' : 'landscape', content_filter: 'high' })}`, { Authorization: `Client-ID ${k}`, 'Accept-Version': 'v1' });
+    return (d.results || []).map((x) => ({ provider: 'unsplash', id: x.id, title: x.alt_description || x.description || query, author: (x.user && x.user.name) || 'Unsplash',
+      width: x.width, height: x.height, page: `${(x.links && x.links.html) || ''}?utm_source=documentary_studio&utm_medium=referral`,
+      url: `${x.urls.raw}&w=2400&q=85&fm=jpg`, thumb: x.urls.small, track: x.links && x.links.download_location, license: 'Unsplash License', licenseUrl: 'https://unsplash.com/license',
+      source: 'Unsplash', credit: `Photo by ${(x.user && x.user.name) || 'Unknown'} on Unsplash` }));
+  },
+  async pexels(query, { tall, limit = 10 } = {}) {
+    const k = keys().pexels_key; if (!k) return null;
+    const d = await getJson(`https://api.pexels.com/v1/search?${new URLSearchParams({ query, per_page: String(limit), orientation: tall ? 'portrait' : 'landscape' })}`, { Authorization: k });
+    return (d.photos || []).map((x) => ({ provider: 'pexels', id: String(x.id), title: x.alt || query, author: x.photographer || 'Pexels', width: x.width, height: x.height,
+      page: x.url, url: (x.src && (x.src.large2x || x.src.original)) || '', thumb: x.src && x.src.medium, license: 'Pexels License', licenseUrl: 'https://www.pexels.com/license/', source: 'Pexels',
+      credit: `Photo by ${x.photographer || 'Unknown'} on Pexels` }));
+  },
+  async pixabay(query, { tall, limit = 10 } = {}) {
+    const k = keys().pixabay_key; if (!k) return null;
+    const d = await getJson(`https://pixabay.com/api/?${new URLSearchParams({ key: k, q: query.slice(0, 100), image_type: 'photo', orientation: tall ? 'vertical' : 'horizontal', per_page: String(Math.max(3, limit)), safesearch: 'true' })}`);
+    return (d.hits || []).map((x) => ({ provider: 'pixabay', id: String(x.id), title: x.tags || query, author: x.user || 'Pixabay', width: x.imageWidth, height: x.imageHeight,
+      page: x.pageURL, url: x.largeImageURL, thumb: x.webformatURL || x.previewURL, license: 'Pixabay Content License', licenseUrl: 'https://pixabay.com/service/license-summary/', source: 'Pixabay', credit: `Image by ${x.user || 'Unknown'} from Pixabay` }));
+  },
+  async nasa(query, { limit = 10 } = {}) {
+    const d = await getJson(`https://images-api.nasa.gov/search?${new URLSearchParams({ q: query, media_type: 'image', page_size: String(limit) })}`);
+    return ((d.collection && d.collection.items) || []).map((it) => {
+      const x = (it.data || [])[0] || {};
+      const thumb = ((it.links || []).find((l) => l.rel === 'preview') || {}).href || '';
+      return { provider: 'nasa', id: x.nasa_id, title: x.title || query, author: x.photographer || x.center || 'NASA', width: 0, height: 0, page: `https://images.nasa.gov/details/${encodeURIComponent(x.nasa_id)}`,
+        url: thumb.replace(/~thumb\.jpg$/, '~large.jpg'), thumb, license: 'NASA media (generally not copyrighted)', licenseUrl: 'https://www.nasa.gov/nasa-brand-center/images-and-media/', source: 'NASA', credit: `${x.center || 'NASA'}` };
+    }).filter((x) => x.id && x.url);
+  },
+};
+const PHOTO_ORDER = ['unsplash', 'pexels', 'pixabay', 'nasa'];
+const photoSourcesReady = () => PHOTO_ORDER.filter((n) => n === 'nasa' || keys()[`${n}_key`]);
+// results are remembered for a while, so a pick from the storyboard can be downloaded by provider + id
+const SEEN = new Map();
+async function photoSearch(provider, query, opts = {}) {
+  const fn = PHOTO_SOURCES[provider];
+  const res = fn ? (await fn(query, opts)) || [] : [];
+  for (const c of res) { SEEN.set(`${provider}:${c.id}`, c); if (SEEN.size > 2000) SEEN.delete(SEEN.keys().next().value); }
+  return res;
+}
+async function photoById(provider, id) {
+  const hit = SEEN.get(`${provider}:${id}`);
+  if (hit) return hit;
+  const k = keys();
+  if (provider === 'unsplash' && k.unsplash_key) {
+    const x = await getJson(`https://api.unsplash.com/photos/${encodeURIComponent(id)}`, { Authorization: `Client-ID ${k.unsplash_key}`, 'Accept-Version': 'v1' });
+    return { provider, id: x.id, title: x.alt_description || 'Photo', author: (x.user && x.user.name) || 'Unsplash', page: `${x.links.html}?utm_source=documentary_studio&utm_medium=referral`, url: `${x.urls.raw}&w=2400&q=85&fm=jpg`,
+      track: x.links.download_location, license: 'Unsplash License', licenseUrl: 'https://unsplash.com/license', source: 'Unsplash', credit: `Photo by ${(x.user && x.user.name) || 'Unknown'} on Unsplash` };
+  }
+  if (provider === 'pexels' && k.pexels_key) {
+    const x = await getJson(`https://api.pexels.com/v1/photos/${encodeURIComponent(id)}`, { Authorization: k.pexels_key });
+    return { provider, id: String(x.id), title: x.alt || 'Photo', author: x.photographer, page: x.url, url: x.src.large2x || x.src.original, license: 'Pexels License', licenseUrl: 'https://www.pexels.com/license/', source: 'Pexels', credit: `Photo by ${x.photographer} on Pexels` };
+  }
+  if (provider === 'pixabay' && k.pixabay_key) {
+    const x = ((await getJson(`https://pixabay.com/api/?${new URLSearchParams({ key: k.pixabay_key, id: String(id) })}`)).hits || [])[0];
+    if (x) return { provider, id: String(x.id), title: x.tags, author: x.user, page: x.pageURL, url: x.largeImageURL, license: 'Pixabay Content License', licenseUrl: 'https://pixabay.com/service/license-summary/', source: 'Pixabay', credit: `Image by ${x.user} from Pixabay` };
+  }
+  if (provider === 'nasa') { const r = (await PHOTO_SOURCES.nasa(String(id), { limit: 5 })).find((c) => c.id === id); if (r) return r; }
+  throw new Error(`Picture ${provider}:${id} not found (or its key is missing in Settings → Research)`);
+}
+async function photoDownload(projectDir, c, saveAs) {
+  if (!c || !c.url) throw new Error('No download address');
+  const rel = `images/${safeName(saveAs || c.title, `${c.provider}_${String(c.id).slice(0, 10)}`)}.jpg`;
+  const bytes = await download(c.url, path.join(projectDir, rel), 30e6);
+  // Unsplash asks apps to report each download (it counts for the photographer)
+  if (c.track && keys().unsplash_key) getJson(`${c.track}${c.track.includes('?') ? '&' : '?'}client_id=${encodeURIComponent(keys().unsplash_key)}`).catch(() => {});
+  const credit = { file: rel, title: String(c.title || 'Photo').slice(0, 120), page: c.page, license: c.license, licenseUrl: c.licenseUrl, author: c.author, credit: c.credit || '',
+    source: c.source, description: String(c.title || '').slice(0, 220) };
+  addCredit(projectDir, credit);
+  return { file: rel, bytes, ...credit };
+}
+
 // ---------------------------------------------------------------- stock video (b-roll)
 function pickFile(files, vertical) {
   // closest to 1920 px on the long side (never far above: big files render slowly), mp4 only
@@ -198,4 +276,4 @@ async function stockDownload(projectDir, id, saveAs) {
   return { file: rel, bytes, seconds, ...credit };
 }
 
-module.exports = { openverseSearch, openverseDownload, stockSearch, stockDownload, pickFile };
+module.exports = { photoSearch, photoById, photoDownload, photoSourcesReady, PHOTO_ORDER, openverseSearch, openverseDownload, stockSearch, stockDownload, pickFile };

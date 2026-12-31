@@ -107,13 +107,17 @@ function place(p, root, { line, sceneIdx, ref, src }) {
 
 // ---------------------------------------------------------------- search + download
 async function search(q, { aspect = '' } = {}) {
-  const [c, o] = await Promise.all([
+  const tall = aspect === 'tall';
+  const [c, o, ...more] = await Promise.all([
     research.commonsSearch(q, 18).catch(() => []),
     media.openverseSearch(q, 16, aspect).catch(() => []),
+    // and every other picture service that is set up (Unsplash, Pexels, Pixabay, NASA)
+    ...media.photoSourcesReady().map((prov) => media.photoSearch(prov, q, { tall, limit: 8 }).catch(() => [])),
   ]);
   return [
     ...c.filter((x) => x.free).map((x) => ({ source: 'commons', id: x.title, title: x.title.replace(/^File:/, '').replace(/\.[a-z0-9]+$/i, ''), thumb: x.thumb, w: x.width, h: x.height, license: x.license, author: x.author, desc: x.description, page: x.page })),
     ...o.map((x) => ({ source: 'openverse', id: x.id, title: x.title, thumb: x.thumb, w: x.width, h: x.height, license: x.license, author: x.creator, desc: x.source, page: x.page })),
+    ...more.flat().map((x) => ({ source: x.provider, id: x.id, title: x.title, thumb: x.thumb, w: x.width, h: x.height, license: x.license, author: x.author, desc: x.source, page: x.page })),
   ].filter((x) => x.thumb);
 }
 
@@ -124,6 +128,7 @@ async function fetchPick(root, source, id) {
     return (await research.commonsDownload(root, id)).file;
   }
   if (source === 'openverse') return (await media.openverseDownload(root, id)).file;
+  if (media.PHOTO_ORDER.includes(source)) return (await media.photoDownload(root, await media.photoById(source, id))).file;
   throw new Error('Unknown source');
 }
 

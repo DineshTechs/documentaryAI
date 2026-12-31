@@ -15,7 +15,7 @@ const store = require('./store');
 const DEFAULTS = {
   enabled: false, days: [1, 2, 3, 4, 5, 6, 0], times: ['10:00'], tz: '', per_day: 1,
   source: 'both', theme: '', geo: 'IN', duration_s: 480, aspect: '16:9',
-  approve: 'auto', story_wait_h: 3, upload: 'private', publish_time: '18:30', resumes: 3,
+  approve: 'auto', story_wait_h: 3, upload: 'private', publish_time: '18:30', shorts: 1, resumes: 3,
 };
 const settings = () => ({ ...DEFAULTS, ...(store.getSetting('autopilot', {}) || {}) });
 const state = () => store.getSetting('autopilot_state', {}) || {};
@@ -267,6 +267,40 @@ function haveLock() { // one process only (cPanel can run several)
   try { fs.writeFileSync(lockFile(), JSON.stringify({ pid: process.pid, t: Date.now() })); } catch (_) { /* */ }
   return true;
 }
+// Shorts from each finished autopilot film, once its own upload has a YouTube id (so the Short links to it); if the
+// upload is off or failed, after 6 hours without the link. One film at a time. Each Short gets the next free evening.
+let shortsBusy = false;
+async function shortsTick(s) {
+  if (shortsBusy || !(s.shorts > 0)) return;
+  const youtube = require('./youtube');
+  const now = Date.now();
+  const p = store.projects().find((x) => x.autopilot && x.aspect !== '9:16' && x.status === 'done' && x.final_video && !x.shorts_made && !x.short_of
+    && (s.upload === 'off' || (store.getMeta(x.id) || {}).youtube_id || now / 1000 - (x.updated || 0) > 6 * 3600));
+  if (!p) return;
+  shortsBusy = true;
+  store.updateProject(p.id, { shorts_made: now }); // tried once, even if it fails
+  try {
+    log(p.id, `making ${s.shorts} Short${s.shorts > 1 ? 's' : ''} from this film.`);
+    const made = await require('./shorts').makeShorts(p.id, s.shorts, (m) => log(p.id, m, { minor: true }));
+    for (const sp of made) {
+      if (s.upload === 'off') { log(sp.id, 'Short ready (upload is off in Settings → Autopilot).', { notify: true }); continue; }
+      let how = `as ${s.upload}`;
+      if (s.upload === 'schedule') {
+        const when = nextPublishSlot(s, sp.id);
+        youtube.saveMeta(sp.id, { privacy: 'private', publish_at: when ? when.at.toISOString().replace(/\.\d{3}Z$/, 'Z') : null });
+        how = when ? `scheduled for ${when.at.toLocaleString('en-IN', { timeZone: tzOf(s), dateStyle: 'medium', timeStyle: 'short' })}` : 'private (no free evening found)';
+      } else youtube.saveMeta(sp.id, { privacy: s.upload });
+      const sp2 = store.getProject(sp.id);
+      if (youtube.startUpload(sp2, require('./agent').projectRoot(sp2))) log(sp.id, `Short from film #${p.id} uploading to YouTube ${how}.`, { notify: true });
+      // one upload at a time is gentler on the hosting
+      for (let k = 0; k < 360 && /^(starting|uploading|processing)/.test((store.getMeta(sp.id) || {}).upload_status || ''); k++) await new Promise((r) => setTimeout(r, 5000));
+    }
+    if (!made.length) log(p.id, 'no Short could be made from this film (see its log).', { notify: true });
+  } catch (e) {
+    log(p.id, `Shorts failed: ${String(e.message).slice(0, 200)}`, { notify: true });
+  } finally { shortsBusy = false; }
+}
+
 async function tick(now = new Date()) {
   if (!haveLock()) return;
   const s = settings();
@@ -292,6 +326,7 @@ async function tick(now = new Date()) {
       try { require('./services').startOrResume(p.id); } catch (e) { log(p.id, `could not resume: ${e.message}`, { minor: true }); }
     }
   }
+  shortsTick(s).catch(() => {});
   if (!s.enabled) return;
   const slot = dueSlot(s, now);
   if (!slot || (state().slots || []).includes(slot)) return;
@@ -319,6 +354,7 @@ function save(b) {
   if (b.times != null) n.times = (Array.isArray(b.times) ? b.times : String(b.times).split(/[ ,]+/)).map((t) => String(t).trim()).filter((t) => /^\d{1,2}:\d{2}$/.test(t)).map((t) => t.padStart(5, '0')).slice(0, 6);
   if (b.tz != null) n.tz = String(b.tz).trim().slice(0, 60);
   for (const k of ['per_day', 'duration_s', 'story_wait_h', 'resumes']) if (b[k] != null && !Number.isNaN(+b[k])) n[k] = Math.max(k === 'resumes' ? 0 : 1, +b[k]);
+  if (b.shorts != null && !Number.isNaN(+b.shorts)) n.shorts = Math.max(0, Math.min(3, Math.round(+b.shorts)));
   for (const [k, ok] of [['source', ['both', 'ideas', 'trends']], ['approve', ['auto', 'story']], ['upload', ['off', 'private', 'unlisted', 'public', 'schedule']], ['aspect', ['16:9', '9:16']]]) if (ok.includes(b[k])) n[k] = b[k];
   if (b.publish_time != null && /^\d{1,2}:\d{2}$/.test(String(b.publish_time).trim())) n.publish_time = String(b.publish_time).trim().padStart(5, '0');
   for (const k of ['theme', 'geo']) if (b[k] != null) n[k] = String(b[k]).slice(0, k === 'geo' ? 2 : 120);

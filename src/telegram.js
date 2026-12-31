@@ -31,7 +31,7 @@ const COMMANDS = [
   ['upload', 'Upload to YouTube'], ['ideas', 'Idea board'], ['idea', 'Add idea: /idea Title | notes'],
   ['brainstorm', 'AI ideas: /brainstorm theme'], ['makefilm', 'Film from idea: /makefilm 5'],
   ['plan', 'Release date: /plan 5 2026-12-10'], ['calendar', 'Upcoming releases'],
-  ['model', 'Show/set model: /model anthropic claude-opus-5-5'], ['models', 'Configured AI providers'], ['fixvisuals', 'Match pictures to every line, re-render'], ['explain', 'Expand into a fuller explainer'], ['link', 'Web app address (tunnel)'], ['app', 'Open the Studio app inside Telegram'], ['queue', 'Topic queue: what autopilot makes next'], ['usage', 'AI tokens & voice used: today, month, or /usage 19'], ['daily', 'Send the daily summary now'], ['autopilot', 'Autopilot: status · on · off · run'], ['help', 'All commands'],
+  ['model', 'Show/set model: /model anthropic claude-opus-5-5'], ['models', 'Configured AI providers'], ['fixvisuals', 'Match pictures to every line, re-render'], ['explain', 'Expand into a fuller explainer'], ['link', 'Web app address (tunnel)'], ['app', 'Open the Studio app inside Telegram'], ['queue', 'Topic queue: what autopilot makes next'], ['shorts', 'Cut Shorts from a film: /shorts 19 2'], ['usage', 'AI tokens & voice used: today, month, or /usage 19'], ['daily', 'Send the daily summary now'], ['autopilot', 'Autopilot: status · on · off · run'], ['help', 'All commands'],
 ];
 
 const HELP = `<b>Documentary Studio bot</b>
@@ -702,7 +702,7 @@ function dailyText(day = llm.dayKey()) {
   const list = (a) => a.slice(0, 6).map((p) => `#${p.id} ${e(p.title)}`).join(', ') + (a.length > 6 ? ` +${a.length - 6} more` : '');
   const u = llm.usageDay(day), month = (store.getSetting('usage_monthly', {}) || {})[new Date().toISOString().slice(0, 7)];
   let next = '';
-  try { const ap = require('./autopilot').status(); if (ap.settings.enabled && ap.next) next = `\n🤖 Autopilot: next film ${new Date(ap.next).toLocaleString('en-IN', { timeZone: tzName(), dateStyle: 'medium', timeStyle: 'short' })}`; } catch (_) {}
+  try { const ap = require('./autopilot').status(); if (ap.settings.enabled && ap.next && ap.next.slot) { const [d, t] = ap.next.slot.split(' '); next = `\n🤖 Autopilot: next film ${new Date(`${d}T12:00:00Z`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })}, ${t}`; } } catch (_) {}
   const nice = new Date(`${day}T12:00:00Z`).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' });
   return [`📅 <b>Daily summary · ${nice}</b>`, '',
     `🎬 New films: ${made.length ? `${made.length} (${list(made)})` : 'none'}`,
@@ -749,6 +749,16 @@ function queueText() {
   return [`📋 <b>Topic queue</b>${q.enabled ? '' : ' (autopilot is off)'}`, ...(rows.length ? rows : ['(empty)']), '', e(q.note), 'Add a topic: /idea Title | notes'].join('\n');
 }
 H.queue = async (c) => send(c, queueText());
+// /shorts 19 2 -> cut Shorts from a finished film
+H.shorts = async (c, a) => {
+  const [idArg, nArg] = a.trim().split(/\s+/);
+  const pid = resolvePid(c, idArg || ''), p = store.getProject(pid);
+  if (!p || !p.final_video) return send(c, 'That film is not finished yet.');
+  const n = Math.max(1, Math.min(3, parseInt(nArg || '1', 10) || 1));
+  await send(c, `✂ Cutting ${n} Short${n > 1 ? 's' : ''} from #${pid} ${e(p.title)}… I'll tell you when ${n > 1 ? 'they are' : 'it is'} ready.`);
+  require('./shorts').makeShorts(pid, n).then((made) => send(c, made.length ? `✅ Shorts ready:\n${made.map((x) => `#${x.id} ${e(x.title)}`).join('\n')}\nSee them: /video ${made[0].id} · upload from the web app (Publish tab).` : 'No Short could be made (see the film log).'))
+    .catch((err) => send(c, `Shorts failed: ${e(err.message)}`));
+};
 
 // ---------------------------------------------------------------- notifications
 async function notifyEvent(ev) {

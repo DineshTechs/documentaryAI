@@ -341,6 +341,16 @@ r.get('/api/projects/:id/part', (req, res, { id }) => {
 });
 // lighter 720p copy for the Preview tab when a film is too big for the hosting
 r.get('/api/projects/:id/preview-copy', (req, res, { id }) => { const p = projectOr404(id); json(res, require('./previewcopy').status(root(p), String(req.query.path || p.final_video || ''))); });
+r.post('/api/projects/:id/shorts', async (req, res, { id }) => {
+  const b = await jsonBody(req);
+  const p = store.getProject(id);
+  if (!p || !p.final_video) throw new HttpError(400, 'The film is not finished yet');
+  const n = Math.max(1, Math.min(3, parseInt(b.count || 1, 10)));
+  store.addEvent(p.id, 'system', `Making ${n} Short${n > 1 ? 's' : ''} from this film…`);
+  require('./shorts').makeShorts(p.id, n).then((made) => store.addEvent(p.id, 'system', made.length ? `Shorts ready: ${made.map((x) => `#${x.id} "${x.title}"`).join(', ')}. Open them in Films to check and upload.` : 'No Short could be made (see the log).', { notify: true }))
+    .catch((e) => store.addEvent(p.id, 'error', `Shorts failed: ${e.message}`));
+  json(res, { ok: true });
+});
 r.post('/api/projects/:id/preview-copy', async (req, res, { id }) => {
   const p = projectOr404(id);
   const src = String((await jsonBody(req)).path || p.final_video || '');

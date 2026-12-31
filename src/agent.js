@@ -51,7 +51,7 @@ const TOOLS = [
     parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] } },
   { name: 'web_fetch', description: 'Read a web page as text (Wikipedia pages come back as clean text).',
     parameters: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] } },
-  { name: 'find_picture', description: 'ONE step: search Wikimedia Commons (then Openverse) for a picture of something and download the best free match into images/ (credit added automatically). Long searches are shortened automatically until something is found. Use this for most pictures instead of search + download; use commons_search only when you need to choose between several results.',
+  { name: 'find_picture', description: 'ONE step: search Wikimedia Commons, then Openverse, then every other picture service that is set up (Unsplash, Pexels, Pixabay, NASA) for a picture of something and download the best free match into images/ (credit added automatically). Long searches are shortened automatically until something is found. Use this for most pictures instead of search + download; use commons_search only when you need to choose between several results.',
     parameters: { type: 'object', properties: { query: { type: 'string', description: 'what the picture shows: a name, place, object, event or year (English works best)' }, save_as: { type: 'string', description: 'short file name without extension' }, tall: { type: 'boolean', description: 'prefer portrait pictures (Shorts)' } }, required: ['query'] } },
   { name: 'commons_search', description: 'Search Wikimedia Commons for freely licensed archive photos, maps, documents and paintings. Returns titles, sizes, licences, authors, dates and descriptions.',
     parameters: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'integer' } }, required: ['query'] } },
@@ -372,7 +372,24 @@ async function findPicture(root, query, { saveAs, tall } = {}) {
       return `Saved ${d.file} from Openverse: "${c.title}"${o.used !== query ? ` [searched "${o.used}"]` : ''}. ${d.license} by ${d.author}. Added to credits.md.`;
     } catch (_) { /* next */ }
   }
-  return `Nothing free found for "${query}" (also tried shorter searches). Don't keep searching for this line: use a broader picture of the same subject, a map, or a picture already in images/.`;
+  // nothing in the archives: try every other picture service that is set up, each with the full and the shorter searches
+  const tried = ['Wikimedia Commons', 'Openverse'];
+  const sizeOk = (c) => !c.width || good(c.width, c.height);
+  for (const prov of media.photoSourcesReady()) {
+    let found = { res: [], used: query };
+    try { found = await shorterSearch(query, (q) => cached(root, `photo_${prov}`, `${q}|${tall ? 'tall' : ''}`, () => media.photoSearch(prov, q, { tall, limit: 10 }))); }
+    catch (e) { tried.push(`${prov} (error: ${String(e.message).slice(0, 60)})`); continue; }
+    tried.push(prov);
+    const credits = (() => { try { return fs.readFileSync(path.join(root, 'credits.md'), 'utf8'); } catch (_) { return ''; } })();
+    const cands = found.res.filter((c) => !credits.includes(c.page || '\u0000')).sort((a2, b2) => sizeOk(b2) - sizeOk(a2));
+    for (const c of cands.slice(0, 3)) {
+      try {
+        const d = await media.photoDownload(root, c, saveAs);
+        return `Saved ${d.file} from ${d.source}: "${String(c.title).slice(0, 100)}"${found.used !== query ? ` [searched "${found.used}"]` : ''}. ${d.license}, ${d.credit || `by ${d.author}`}. Added to credits.md.`;
+      } catch (_) { /* next */ }
+    }
+  }
+  return `Nothing free found for "${query}" in ${tried.join(', ')} (also tried shorter searches). Don't keep searching for this line: use a broader picture of the same subject, a map, or a picture already in images/.`;
 }
 
 // The user confirms the picture for every line before anything is rendered (Settings: can be switched off)
@@ -1088,7 +1105,7 @@ function manualRender(pid, quality = 'final') {
   return true;
 }
 
-module.exports = { _otherVoiceLines: otherVoiceLines, _ensureAudio: ensureAudio,
+module.exports = { withRenderSlot, _otherVoiceLines: otherVoiceLines, _ensureAudio: ensureAudio,
   needsUser, progressReport,
   filmLanguage,
   manualRender,

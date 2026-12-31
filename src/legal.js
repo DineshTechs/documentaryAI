@@ -79,7 +79,7 @@ Google's handling of data is described in the <a href="https://policies.google.c
 <li>AI providers chosen by the channel owner (for example Google Gemini, OpenRouter, Groq or similar) receive film topics and scripts to write and check text.</li>
 <li>AI Awaaz receives narration text to produce voice-overs.</li>
 <li>Telegram receives status messages that the owner chooses to send to their own Telegram chat.</li>
-<li>Wikimedia Commons, Openverse, Internet Archive, NASA, Pexels and Pixabay are searched for freely licensed pictures and video clips; only search words are sent.</li>
+<li>Wikimedia Commons, Openverse, Internet Archive, NASA, Unsplash, Pexels and Pixabay are searched for freely licensed pictures and video clips; only search words are sent.</li>
 <li>Google (YouTube Data API, Google Tag Manager / Analytics).</li>
 </ul>
 <p>Each of these services handles data under its own privacy policy.</p>
