@@ -473,8 +473,10 @@ async function listVoices(provider, fresh = false) {
       // usable: ElevenLabs' default voices, or voices you made yourself; voices added from the Voice Library
       // (even "generated" ones such as Sanjay) belong to someone else
       const own = raw.is_owner === true || (raw.is_owner == null && !(raw.sharing && (raw.sharing.original_voice_id || raw.sharing.public_owner_id)) && /^(cloned|generated)$/i.test(cat));
-      const locked = free && !/^premade$/i.test(cat) && !own;
-      return { ...v, access: locked ? 'locked' : 'ok', why: locked ? 'Voice Library voice: the API needs a paid plan' : '', plan: tier };
+      // instant voice clones (category "cloned") also need a paid plan, even your own (ElevenLabs: ivc_not_permitted)
+      const clone = /^cloned$/i.test(cat);
+      const locked = free && !/^premade$/i.test(cat) && (!own || clone);
+      return { ...v, access: locked ? 'locked' : 'ok', why: locked ? (clone && own ? 'Your instant voice clone: the API needs a paid plan (Starter or higher)' : 'Voice Library voice: the API needs a paid plan') : '', plan: tier };
     }).sort((a, b) => (a.access === b.access ? 0 : a.access === 'ok' ? -1 : 1));
   } else if (provider === 'aiawaaz') {
     const c = awaazClient();
@@ -518,7 +520,8 @@ async function synthesize(text, outPath, voice = null, provider = null) {
       body: JSON.stringify({ text, model_id: s.elevenlabs_model || 'eleven_multilingual_v2' }), signal: AbortSignal.timeout(300000) });
     if (!r.ok) {
       const body = (await r.text()).slice(0, 400);
-      if (/paid_plan_required|library voices/i.test(body)) throw new Error(`ElevenLabs error ${r.status}: this is a Voice Library voice, and on the free plan the API can only use ElevenLabs' default voices (e.g. Rachel, Adam, Brian) or your own cloned ones. Choose one of those in Settings → Narration voice (the list now shows only voices your plan can use). (${body.slice(0, 160)})`);
+      if (/ivc_not_permitted|cloned voices are not available/i.test(body)) throw new Error(`ElevenLabs error ${r.status}: instant voice clones (like your own cloned voice) need a paid ElevenLabs plan; on the free plan the API can only use ElevenLabs' default voices. Choose one of those in Settings → Narration voice. (${body.slice(0, 160)})`);
+      if (/paid_plan_required|library voices/i.test(body)) throw new Error(`ElevenLabs error ${r.status}: this is a Voice Library voice, and on the free plan the API can only use ElevenLabs' default voices (e.g. Rachel, Adam, Brian) Choose one of those in Settings → Narration voice (the list now shows only voices your plan can use). (${body.slice(0, 160)})`);
       throw new Error(`ElevenLabs error ${r.status}: ${body}`);
     }
     buf = Buffer.from(await r.arrayBuffer());
