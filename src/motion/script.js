@@ -136,6 +136,8 @@ function check(raw, o) {
       if (!voice) errors.push(`${where}.voice: missing (the narration in Devanagari, for the voice)`);
       else if (!DEVANAGARI.test(voice)) errors.push(`${where}.voice: must be written in Devanagari`);
       else { const r = words(voice) / Math.max(1, nw); if (r < 0.6 || r > 1.6) errors.push(`${where}.voice: must say the same as the narration (${words(voice)} words vs ${nw})`); }
+      const latin = voice.split(/\s+/).filter((w) => /[A-Za-z]{2,}/.test(w));
+      if (latin.length > Math.max(2, words(voice) * 0.2)) errors.push(`${where}.voice: write the English words in Devanagari too (found: ${latin.slice(0, 5).join(' ')}), so the Hindi voice says them naturally`);
     }
     // on-screen text must not repeat the narration
     const nn = norm(nar);
