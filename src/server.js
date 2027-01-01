@@ -32,7 +32,7 @@ const root = (p) => agent.projectRoot(p);
 
 function projectJson(p) {
   let estimate = null;
-  try { estimate = require('./eta').estimate(p); } catch (_) {}
+  if (p.kind !== 'motion') { try { estimate = require('./eta').estimate(p); } catch (_) {} }
   return { ...p, running: agent.isRunning(p.id), eta: estimate };
 }
 
@@ -427,6 +427,41 @@ r.post('/api/projects/:id/upload', async (req, res, { id }) => {
 
 // ---------------------------------------------------------------- pictures storyboard (confirm before rendering)
 const storyboard = require('./storyboard');
+// ---------------------------------------------------------------- Motion Graphics films (src/motion/film.js)
+const motionFilm = () => require('./motion/film');
+const motionOr400 = (id) => { const p = projectOr404(id); if (p.kind !== 'motion') throw new HttpError(400, 'Not a Motion Graphics film'); return p; };
+r.get('/api/projects/:id/motion', (req, res, { id }) => json(res, motionFilm().editorState(motionOr400(id))));
+r.put('/api/projects/:id/motion', async (req, res, { id }) => {
+  motionOr400(id);
+  try { json(res, motionFilm().saveScenes(Number(id), await jsonBody(req))); } catch (e) { throw new HttpError(e.status || 400, e.message); }
+});
+r.post('/api/projects/:id/motion/stills', async (req, res, { id }) => { motionOr400(id); json(res, await motionFilm().previewStills(Number(id))); });
+r.post('/api/projects/:id/motion/scene/:n/render', async (req, res, { id, n }) => { motionOr400(id); json(res, await motionFilm().renderOneScene(Number(id), Number(n))); });
+r.post('/api/projects/:id/motion/render', (req, res, { id }) => { motionOr400(id); json(res, { result: motionFilm().renderNow(Number(id)) }); });
+r.get('/api/motion/settings', (req, res) => {
+  const S = require('./motion/script');
+  json(res, { ...motionFilm().settings(), themes: motionFilm().themeNames(), theme_colors: require('./motion/layout').THEMES, languages: S.LANGUAGES, categories: S.CATEGORIES,
+    youtube: { connected: require('./youtube').motionConnected(), channel: require('./youtube').motionCreds().channel_title || null } });
+});
+r.put('/api/motion/settings', async (req, res) => {
+  const b = await jsonBody(req), S = require('./motion/script'), cur = motionFilm().settings();
+  const n = { language: cur.language, theme: cur.theme, brand: cur.brand };
+  if (S.LANGUAGES.includes(b.language)) n.language = b.language;
+  if (b.theme === '' || motionFilm().themeNames().includes(b.theme) || b.theme === 'channel') n.theme = b.theme;
+  if (b.brand === null) n.brand = null;
+  else if (b.brand && typeof b.brand === 'object') {
+    const hex = (v) => /^#[0-9a-f]{6}$/i.test(String(v || '')) ? String(v) : null;
+    const br = {};
+    for (const k of ['y', 'ink', 'paper', 'red', 'good', 'mint']) if (hex(b.brand[k])) br[k] = hex(b.brand[k]);
+    if (br.y) br.burst = br.y;
+    if (br.ink) { br.night = br.ink; }
+    n.brand = Object.keys(br).length ? br : null;
+  }
+  if (n.theme === 'channel' && !n.brand) n.theme = '';
+  store.setSetting('motion', n);
+  json(res, { ok: true });
+});
+
 r.get('/api/projects/:id/storyboard', async (req, res, { id }) => { const p = projectOr404(id); json(res, await storyboard.build(p, root(p))); });
 r.get('/api/projects/:id/image-search', async (req, res, { id }) => {
   const p = projectOr404(id);
@@ -534,18 +569,19 @@ r.post('/api/projects/:id/youtube-upload', async (req, res, { id }) => {
 r.get('/api/youtube/connect', (req, res) => {
   const state = crypto.randomBytes(12).toString('base64url');
   const redirect = youtube.redirectUri(req);
-  json(res, { url: youtube.authUrl(state, redirect) }, 200, { 'set-cookie': cookieHeader(req, 'ds_oauth', { state, redirect }, 900) });
+  const account = req.query.account === 'motion' ? 'motion' : 'main'; // "motion": the separate channel for Motion Graphics films
+  json(res, { url: youtube.authUrl(state, redirect) }, 200, { 'set-cookie': cookieHeader(req, 'ds_oauth', { state, redirect, account }, 900) });
 });
 r.get(youtube.REDIRECT_PATH, async (req, res) => {
   const c = readCookie(req, 'ds_oauth') || {};
   if (!c.state || req.query.state !== c.state) return json(res, { error: 'Invalid OAuth state. Go back to the app and try again.' }, 400);
   if (req.query.error) { res.writeHead(302, { location: `/#/settings/youtube?yt=${encodeURIComponent(req.query.error)}` }); return res.end(); }
-  try { await youtube.exchangeCode(req.query.code, c.redirect); }
+  try { await youtube.exchangeCode(req.query.code, c.redirect, c.account === 'motion' ? 'motion' : 'main'); }
   catch (e) { return json(res, { error: `YouTube connection failed: ${e.message}` }, 400); }
   res.writeHead(302, { location: '/#/settings/youtube?yt=connected', 'set-cookie': 'ds_oauth=; Path=/; Max-Age=0' });
   res.end();
 });
-r.post('/api/youtube/disconnect', (req, res) => { youtube.disconnect(); json(res, { ok: true }); });
+r.post('/api/youtube/disconnect', async (req, res) => { const b = await jsonBody(req).catch(() => ({})); youtube.disconnect(b.account === 'motion' ? 'motion' : 'main'); json(res, { ok: true }); });
 
 // ---------------------------------------------------------------- ideas + calendar
 const ideasLib = require('./ideas');
@@ -553,12 +589,16 @@ r.get('/api/ideas', (req, res) => json(res, ideasLib.board()));
 r.post('/api/ideas', async (req, res) => {
   const b = await jsonBody(req);
   if (!String(b.title || '').trim()) throw new HttpError(400, 'Title is required');
-  json(res, store.addIdea({ title: b.title.trim(), notes: b.notes || '', status: b.status || 'idea', publish_date: b.publish_date || null, pos: ideasLib.nextPos() }));
+  json(res, store.addIdea({ title: b.title.trim(), notes: b.notes || '', status: b.status || 'idea', publish_date: b.publish_date || null, pos: ideasLib.nextPos(),
+    ...(['motion', 'documentary'].includes(b.film_type) ? { film_type: b.film_type } : {}), ...(require('./motion/script').CATEGORIES.includes(b.motion_category) ? { motion_category: b.motion_category } : {}), ...(['short', 'long'].includes(b.motion_format) ? { motion_format: b.motion_format } : {}) }));
 });
 r.patch('/api/ideas/:id', async (req, res, { id }) => {
   const b = await jsonBody(req);
   const f = {};
   for (const k of ['title', 'notes', 'status', 'publish_date']) if (k in b) f[k] = b[k];
+  if ('film_type' in b) f.film_type = b.film_type === 'motion' ? 'motion' : b.film_type === 'documentary' ? 'documentary' : null; // null: autopilot's setting decides
+  if (require('./motion/script').CATEGORIES.includes(b.motion_category)) f.motion_category = b.motion_category;
+  if (['short', 'long'].includes(b.motion_format)) f.motion_format = b.motion_format;
   if (f.status && !['idea', 'research'].includes(f.status) && !(store.getIdea(id) || {}).project_id) f.manual_status = true; // you moved it: auto-tidy leaves it alone
   if (f.status && ['idea', 'research'].includes(f.status)) f.manual_status = false;
   if ('status' in f && ['idea', 'research'].includes(f.status) && !['idea', 'research'].includes((store.getIdea(id) || {}).status || 'idea')) f.pos = ideasLib.nextPos(); // back into the queue: at the end

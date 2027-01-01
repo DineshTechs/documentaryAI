@@ -16,6 +16,7 @@ const DEFAULTS = {
   enabled: false, days: [1, 2, 3, 4, 5, 6, 0], times: ['10:00'], tz: '', per_day: 1,
   source: 'both', theme: '', geo: 'IN', duration_s: 480, aspect: '16:9',
   approve: 'auto', story_wait_h: 3, upload: 'private', publish_time: '18:30', shorts: 1, resumes: 3,
+  film_type: 'documentary', motion_category: 'facts', motion_format: 'short', // film_type: documentary | motion | alternate
 };
 const settings = () => ({ ...DEFAULTS, ...(store.getSetting('autopilot', {}) || {}) });
 const state = () => store.getSetting('autopilot_state', {}) || {};
@@ -88,7 +89,7 @@ function queue(n = 6) {
 async function pickTopic(s) {
   if (s.source !== 'trends') {
     const idea = queuedIdeas()[0];
-    if (idea) return { title: idea.title, topic: idea.notes || idea.title, idea_id: idea.id, from: 'your saved ideas' };
+    if (idea) return { title: idea.title, topic: idea.notes || idea.title, idea_id: idea.id, from: 'your saved ideas', film_type: idea.film_type || null, motion_category: idea.motion_category, motion_format: idea.motion_format };
     if (s.source === 'ideas') throw new Error('No unused ideas left in Ideas & calendar. Add some, or let autopilot use trending topics.');
   }
   const trends = require('./trends');
@@ -109,11 +110,16 @@ async function runNow(why = 'manual') {
     const s = settings();
     const t = await pickTopic(s);
     const services = require('./services');
-    const p = services.createProject({ title: t.title, topic: t.topic, idea_id: t.idea_id, duration_s: s.duration_s, aspect: s.aspect }, false);
+    // documentary or Motion Graphics: the idea's own type, else the setting ("alternate" takes turns)
+    const lastKind = ((state().runs || [])[0] || {}).kind || 'documentary';
+    const motion = t.film_type ? t.film_type === 'motion' : s.film_type === 'motion' || (s.film_type === 'alternate' && lastKind !== 'motion');
+    const p = motion
+      ? services.createProject({ kind: 'motion', title: t.title, topic: t.topic, idea_id: t.idea_id, category: t.motion_category || s.motion_category, format: t.motion_format || s.motion_format }, false)
+      : services.createProject({ title: t.title, topic: t.topic, idea_id: t.idea_id, duration_s: s.duration_s, aspect: s.aspect }, false);
     store.updateProject(p.id, { autopilot: { at: Date.now(), why, from: t.from, resumes: 0 } });
-    log(p.id, `started this film (${why === 'manual' ? 'Run now' : `scheduled ${why}`}). Topic from ${t.from}.`);
+    log(p.id, `started this ${motion ? 'Motion Graphics film' : 'film'} (${why === 'manual' ? 'Run now' : `scheduled ${why}`}). Topic from ${t.from}.`);
     require('./agent').kickoff(p.id).catch((e) => store.addEvent(p.id, 'error', `Could not start: ${e.message}`, { fatal: true }));
-    setState((st) => { st.runs = [{ pid: p.id, title: p.title, at: Date.now(), why }, ...(st.runs || [])].slice(0, 30); st.last_error = null; });
+    setState((st) => { st.runs = [{ pid: p.id, title: p.title, at: Date.now(), why, kind: motion ? 'motion' : 'documentary' }, ...(st.runs || [])].slice(0, 30); st.last_error = null; });
     return store.getProject(p.id);
   } catch (e) {
     setState((st) => { st.last_error = { at: Date.now(), message: e.message }; });
@@ -129,6 +135,7 @@ function onEvent(ev) {
   const s = settings();
   if (ev.kind === 'approval') {
     const meta = ev.meta || {};
+    if (meta.manual) { log(p.id, 'news film: waiting for YOU to approve it (news is never approved automatically).', { notify: true }); return; }
     const story = (p.stage || 'story') === 'story' && meta.kind !== 'pictures';
     if (s.approve === 'story' && story) {
       log(p.id, `waiting for you to approve the story (Telegram or the app). It approves it by itself after ${s.story_wait_h} h if you don't answer.`, { minor: true });
@@ -169,7 +176,7 @@ async function aiCheck(p) {
   const lang = p.language || ((store.getSetting('channel', {}) || {}).language) || 'English';
   const prompt = `You check, for an AUTOMATIC documentary pipeline, whether this step can be approved without a human.
 Film: "${p.title}" · topic: ${String(p.topic || '').slice(0, 600)} · language of the narration: ${lang} · length: ${p.duration_s || 480} s.
-Step to approve: ${pend.title}
+Step to approve: ${pend.title}${p.kind === 'motion' ? '\nThis is a short Motion Graphics explainer: motion/plan.json holds the scenes (template + on-screen data + narration). Hinglish narration is written in Roman letters, and each scene\'s "voice" field is the same words in Devanagari for the voice; both are correct. Numbers come from the app\'s calculator. Judge the facts, the clarity and the language only; the length is already checked.' : ''}
 What the agent says:
 ${String(pend.summary || '').slice(0, 3000)}
 
@@ -195,7 +202,7 @@ async function approveNow(pid, title) {
     const step = p.pending.title || title || 'step';
     const rounds = ((p.autopilot || {}).ai_rounds || {})[step] || 0;
     let verdict = null;
-    if (rounds < MAX_ROUNDS) {
+    if (rounds < MAX_ROUNDS && p.pending.kind !== 'motion_preview') { // preview pictures: nothing for a text check to read
       try { verdict = await aiCheck(p); } catch (e) { log(pid, `the AI check could not run (${String(e.message).slice(0, 160)}): approving "${step}" so the film keeps going.`, { minor: true }); }
     }
     const now = store.getProject(pid);
@@ -274,7 +281,7 @@ async function shortsTick(s) {
   if (shortsBusy || !(s.shorts > 0)) return;
   const youtube = require('./youtube');
   const now = Date.now();
-  const p = store.projects().find((x) => x.autopilot && x.aspect !== '9:16' && x.status === 'done' && x.final_video && !x.shorts_made && !x.short_of
+  const p = store.projects().find((x) => x.autopilot && x.kind !== 'motion' && x.aspect !== '9:16' && x.status === 'done' && x.final_video && !x.shorts_made && !x.short_of
     && (s.upload === 'off' || (store.getMeta(x.id) || {}).youtube_id || now / 1000 - (x.updated || 0) > 6 * 3600));
   if (!p) return;
   shortsBusy = true;
@@ -308,6 +315,7 @@ async function tick(now = new Date()) {
   for (const p of active()) {
     const ap = p.autopilot || {};
     if (p.status === 'awaiting_approval' && p.pending) {
+      if (p.pending.manual) continue; // news: only you approve
       const since = (store.getEvents(p.id).filter((e) => e.kind === 'approval').pop() || {}).created || 0;
       const story = (p.stage || 'story') === 'story' && p.pending.kind !== 'pictures';
       const waitS = s.approve === 'story' && story ? s.story_wait_h * 3600 : 60;
@@ -355,7 +363,7 @@ function save(b) {
   if (b.tz != null) n.tz = String(b.tz).trim().slice(0, 60);
   for (const k of ['per_day', 'duration_s', 'story_wait_h', 'resumes']) if (b[k] != null && !Number.isNaN(+b[k])) n[k] = Math.max(k === 'resumes' ? 0 : 1, +b[k]);
   if (b.shorts != null && !Number.isNaN(+b.shorts)) n.shorts = Math.max(0, Math.min(3, Math.round(+b.shorts)));
-  for (const [k, ok] of [['source', ['both', 'ideas', 'trends']], ['approve', ['auto', 'story']], ['upload', ['off', 'private', 'unlisted', 'public', 'schedule']], ['aspect', ['16:9', '9:16']]]) if (ok.includes(b[k])) n[k] = b[k];
+  for (const [k, ok] of [['film_type', ['documentary', 'motion', 'alternate']], ['motion_format', ['short', 'long']], ['motion_category', require('./motion/script').CATEGORIES], ['source', ['both', 'ideas', 'trends']], ['approve', ['auto', 'story']], ['upload', ['off', 'private', 'unlisted', 'public', 'schedule']], ['aspect', ['16:9', '9:16']]]) if (ok.includes(b[k])) n[k] = b[k];
   if (b.publish_time != null && /^\d{1,2}:\d{2}$/.test(String(b.publish_time).trim())) n.publish_time = String(b.publish_time).trim().padStart(5, '0');
   for (const k of ['theme', 'geo']) if (b[k] != null) n[k] = String(b[k]).slice(0, k === 'geo' ? 2 : 120);
   if (n.tz) { try { new Intl.DateTimeFormat('en', { timeZone: n.tz }); } catch (_) { throw new Error(`Unknown time zone "${n.tz}" (e.g. Asia/Kolkata)`); } }

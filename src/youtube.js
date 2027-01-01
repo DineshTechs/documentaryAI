@@ -25,7 +25,22 @@ function publicUrl(req) {
   return config.BASE_URL || require('./tunnel').current() || store.getSetting('public_url') || `http://localhost:${config.PORT}`;
 }
 const redirectUri = (req) => publicUrl(req) + REDIRECT_PATH;
+// Two channels: the main one (setting "youtube") and, if you connect it, a separate channel for Motion Graphics films
+// (setting "youtube_motion", same Google app). Uploads of motion films run with account "motion"; every call inside
+// the upload picks the right login through AsyncLocalStorage. Without a motion channel, they go to the main one.
+const { AsyncLocalStorage } = require('async_hooks');
+const ACCOUNT = new AsyncLocalStorage();
+const TOKEN_KEYS = ['refresh_token', 'access_token', 'expires_at', 'channel_title', 'channel_id'];
 const creds = () => store.getSetting('youtube', {}) || {};
+const motionCreds = () => store.getSetting('youtube_motion', {}) || {};
+const motionConnected = () => !!motionCreds().refresh_token;
+const accountFor = (p) => (p && p.kind === 'motion' && motionConnected() ? 'motion' : 'main');
+const currentAccount = () => (ACCOUNT.getStore() || {}).account || 'main';
+function loginOf(account) { const c = creds(); return account === 'motion' ? { client_id: c.client_id, client_secret: c.client_secret, ...motionCreds() } : c; }
+function saveLogin(account, c) {
+  if (account === 'motion') store.setSetting('youtube_motion', Object.fromEntries(TOKEN_KEYS.filter((k) => c[k] !== undefined).map((k) => [k, c[k]])));
+  else store.setSetting('youtube', c);
+}
 
 function authUrl(state, redirect) {
   const c = creds();
@@ -42,8 +57,8 @@ async function tokenRequest(params) {
   return JSON.parse(text);
 }
 
-async function exchangeCode(code, redirect) {
-  const c = creds();
+async function exchangeCode(code, redirect, account = 'main') {
+  const c = loginOf(account);
   let tok;
   try {
     tok = await tokenRequest({ code, client_id: c.client_id, client_secret: c.client_secret, redirect_uri: redirect, grant_type: 'authorization_code' });
@@ -60,11 +75,12 @@ async function exchangeCode(code, redirect) {
     c.channel_title = item.snippet && item.snippet.title;
     c.channel_id = item.id;
   } catch (_) { /* channel name is optional */ }
-  store.setSetting('youtube', c);
+  saveLogin(account, c);
 }
 
-async function accessToken() {
-  const c = creds();
+async function accessToken(account) {
+  account = account || currentAccount();
+  const c = loginOf(account);
   if (c.access_token && (c.expires_at || 0) > Date.now() / 1000) return c.access_token;
   if (!c.refresh_token) throw new Error('YouTube is not connected. Connect your channel in Settings.');
   let tok;
@@ -72,13 +88,14 @@ async function accessToken() {
   catch (e) { throw new Error(`Could not refresh the YouTube login (reconnect in Settings): ${e.message}`); }
   c.access_token = tok.access_token;
   c.expires_at = Date.now() / 1000 + (tok.expires_in || 3600) - 60;
-  store.setSetting('youtube', c);
+  saveLogin(account, c);
   return c.access_token;
 }
 
-function disconnect() {
+function disconnect(account = 'main') {
+  if (account === 'motion') { store.setSetting('youtube_motion', {}); return; }
   const c = creds();
-  for (const k of ['refresh_token', 'access_token', 'expires_at', 'channel_title', 'channel_id']) delete c[k];
+  for (const k of TOKEN_KEYS) delete c[k];
   store.setSetting('youtube', c);
 }
 
@@ -385,7 +402,7 @@ function startUpload(p, root) {
   if (uploading.has(p.id)) return false;
   uploading.add(p.id);
   store.saveMeta(p.id, { upload_status: 'starting', upload_progress: 0, upload_error: null });
-  upload(p, root).finally(() => uploading.delete(p.id));
+  ACCOUNT.run({ account: accountFor(p) }, () => upload(p, root)).finally(() => uploading.delete(p.id));
   return true;
 }
 
@@ -466,7 +483,7 @@ async function upload(p, root) {
       try { await uploadThumbnail(videoId, path.join(root, m.thumbnail_path)); notes.push('thumbnail set'); }
       catch (e) { notes.push(/permission|verif|forbidden|403/i.test(e.message) ? 'thumbnail not set: your channel needs verifying at youtube.com/verify, then press "Set thumbnail on YouTube"' : `thumbnail failed: ${e.message}`); }
     }
-    if (u.playlist_id) {
+    if (u.playlist_id && (currentAccount() === 'main' || m.playlist_id)) { // your default playlist belongs to the main channel
       try { await addToPlaylist(videoId, u.playlist_id); notes.push('added to playlist'); }
       catch (e) { notes.push(`playlist failed: ${String(e.message).slice(0, 120)}`); }
     }
@@ -498,5 +515,5 @@ async function uploadThumbnail(videoId, file) {
   if (!r.ok) throw new Error((await r.text()).slice(0, 300));
 }
 
-module.exports = { CATEGORIES, REDIRECT_PATH, publicUrl, redirectUri, creds, authUrl, exchangeCode, accessToken, disconnect,
+module.exports = { accountFor, motionConnected, motionCreds, ACCOUNT, CATEGORIES, REDIRECT_PATH, publicUrl, redirectUri, creds, authUrl, exchangeCode, accessToken, disconnect,
   saveMeta, generateMetadata, extractThumbnail, startUpload, designThumbnails, langCode, fixSeo, seoReport, captionFiles, parseSrt, analyzeChannel, parseChannelUrl, uploadSettings, UPLOAD_DEFAULTS, playlists, retryThumbnail };

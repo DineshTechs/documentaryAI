@@ -19,7 +19,7 @@ const STATUS = { running: false, username: null, error: null, mode: null };
 let bot = null;
 
 const COMMANDS = [
-  ['films', 'List films'], ['film', 'Film card: /film 3'], ['new', 'New film: /new Title | topic | 480 (seconds)'], ['short', 'New YouTube Short: /short Title | topic | 60'],
+  ['films', 'List films'], ['film', 'Film card: /film 3'], ['new', 'New film: /new Title | topic | 480 (seconds)'], ['short', 'New YouTube Short: /short Title | topic | 60'], ['motion', 'Motion Graphics film: /motion Title | topic | money | short'], ['preview', 'Scene previews of a Motion Graphics film'],
   ['use', 'Set active film: /use 3'], ['status', "What's running and what needs you"],
   ['approve', 'Approve the pending step (optional note)'], ['changes', 'Request changes: /changes text'],
   ['say', 'Message the agent (or just type)'], ['resume', 'Start / resume the agent'], ['stop', 'Stop the agent'],
@@ -40,6 +40,8 @@ const HELP = `<b>Documentary Studio bot</b>
 /films · /film 3 · /use 3 (set the active film)
 /new Title | topic | 480 | 16:9 | Hindi: create and start a film (length in seconds; default 8 min)
 /short Title | topic | 60 | Hinglish: create a vertical YouTube Short
+/motion Title | topic | category | short or long | Hinglish: a Motion Graphics explainer (categories: money, science, history, facts, news, tech, health, general). News films always wait for your approval.
+/preview: the scene pictures of a Motion Graphics film
 /status: what's running and what needs you
 /queue: the topics autopilot makes next · /usage: AI tokens and voice used (today, this month, or /usage 3 for one film) · /daily: today's summary now
 
@@ -276,7 +278,7 @@ H.films = async (c) => {
   const rows = [...store.projects()].sort((a, b) => b.updated - a.updated).slice(0, 20);
   if (!rows.length) return send(c, 'No films yet. Create one with\n<code>/new Title | topic | 480</code>');
   const active = chatState(c).active;
-  await send(c, '🎞 <b>Films</b>\n' + rows.map((p) => { const [, ic, lb] = statusOf(p); return `${ic} <b>#${p.id}</b> ${e(p.title)}: ${e(lb)}, ${e(p.stage)}${p.id === active ? ' 📌' : ''}`; }).join('\n'),
+  await send(c, '🎞 <b>Films</b>\n' + rows.map((p) => { const [, ic, lb] = statusOf(p); return `${ic} <b>#${p.id}</b> ${p.kind === 'motion' ? '🎨 ' : ''}${e(p.title)}: ${e(lb)}, ${e(p.stage)}${p.id === active ? ' 📌' : ''}`; }).join('\n'),
     kb(...chunk(rows.slice(0, 12).map((p) => btn(`#${p.id} ${p.title.slice(0, 20)}`, `f:${p.id}`)), 2)));
 };
 H.film = (c, a) => filmCard(c, resolvePid(c, a.trim() || null));
@@ -431,8 +433,30 @@ H.video = async (c, a) => {
   else await sendFile(c, f, `#${pid} ${e(p.title)}`);
   if (p.final_srt && fs.existsSync(path.join(rootOf(pid), p.final_srt))) await sendFile(c, path.join(rootOf(pid), p.final_srt), null, 'document');
 };
+H.motion = async (c, a) => {
+  if (!a.trim()) { setChat(c, { wait: { kind: 'motion' } }); return send(c, 'Send the Motion Graphics film as:\n<code>Title | topic | category | short or long | Hinglish/Hindi/English</code>\nOnly the title is required. Categories: ' + require('./motion/script').CATEGORIES.join(', ') + '.'); }
+  const parts = a.split('|').map((x) => x.trim());
+  const S = require('./motion/script');
+  const body = { kind: 'motion', title: parts[0], topic: parts[1] || parts[0] };
+  if (parts[2] && S.CATEGORIES.includes(parts[2].toLowerCase())) body.category = parts[2].toLowerCase();
+  if (/^long/i.test(parts[3] || '')) body.format = 'long';
+  const lang = (parts[4] || '').toLowerCase();
+  if (lang) body.language = lang.startsWith('hing') ? 'Hinglish' : lang.startsWith('hi') ? 'Hindi' : lang.startsWith('en') ? 'English' : undefined;
+  const p = services.createProject(body, true);
+  setChat(c, { active: p.id, wait: null });
+  await send(c, `🎨 Created Motion Graphics film <b>#${p.id} ${e(p.title)}</b> (${e(p.language)}, ${p.motion.format === 'long' ? 'long video' : 'Short'}, ${e(p.motion.category)}). Writing the script now; I'll send it for your approval.`, kb(appLinkRow(p.id)));
+};
+H.preview = async (c, a) => {
+  const pid = resolvePid(c, a.trim() || null), p = store.getProject(pid);
+  if (!p || p.kind !== 'motion') return send(c, 'That is not a Motion Graphics film. For documentaries use /stills.');
+  const root = rootOf(pid), sheet = path.join(root, 'out', '.motion', 'stills', 'sheet.jpg');
+  if (!fs.existsSync(sheet)) await require('./motion/film').previewStills(pid).catch(() => null);
+  if (!fs.existsSync(sheet)) return send(c, 'No scene previews yet (the script is not ready).');
+  await sendImages(c, [sheet], `#${pid} scene previews (the end of each scene)`);
+};
 H.stills = async (c, a) => {
   const pid = resolvePid(c, a.trim() || null);
+  if ((store.getProject(pid) || {}).kind === 'motion') return H.preview(c, String(pid));
   const imgs = latestFiles(pid, (f) => /\.(png|jpe?g|webp)$/i.test(f) && /[\\/]out[\\/]/.test(f), 10);
   if (!imgs.length) return send(c, 'No stills yet.');
   await sendImages(c, imgs, `#${pid} latest stills`);
@@ -572,6 +596,7 @@ async function handleUpdate(u) {
     if (text) {
       const wait = chatState(chat).wait || {};
       if (wait.kind === 'new') { setChat(chat, { wait: null }); return await H.new(chat, text); }
+      if (wait.kind === 'motion') { setChat(chat, { wait: null }); return await H.motion(chat, text); }
       if (wait.kind === 'feedback') { setChat(chat, { wait: null }); const res = agent.respondApproval(wait.pid, false, text); return send(chat, `✎ Changes sent to #${wait.pid}: agent ${e(res)}.`); }
       return await H.say(chat, text);
     }

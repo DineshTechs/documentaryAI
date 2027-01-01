@@ -15,6 +15,7 @@ function slugify(s) {
 function createProject(b, autostart = false) {
   const title = String(b.title || '').trim();
   if (!title) throw new Error('Title is required');
+  if (b.kind === 'motion') return createMotion(b, title, autostart);
   const p = store.addProject({
     title, slug: slugify(title), topic: b.topic || title, brief: b.brief || '', duration_s: b.aspect === '9:16' ? Math.min(180, parseInt(b.duration_s || 60, 10)) : parseInt(b.duration_s || 480, 10),
     look: b.look || 'auto', aspect: b.aspect || '16:9', language: b.language || '', provider: b.provider || null, model: b.model || null, idea_id: b.idea_id || null,
@@ -27,9 +28,33 @@ function createProject(b, autostart = false) {
   return store.getProject(p.id);
 }
 
+// a Motion Graphics explainer (src/motion/film.js): Hinglish by default, a Short unless "long" is chosen
+function createMotion(b, title, autostart) {
+  const S = require('./motion/script');
+  const format = b.format === 'long' || b.aspect === '16:9' ? 'long' : 'short';
+  const language = S.LANGUAGES.includes(b.language) ? b.language : (require('./motion/film').settings().language || 'Hinglish');
+  const theme = require('./motion/film').themeNames().includes(b.theme) ? b.theme : ((store.getSetting('motion', {}) || {}).theme || null);
+  const dur = parseInt(b.duration_s, 10) || (format === 'long' ? 240 : 40);
+  const p = store.addProject({
+    kind: 'motion', title, slug: slugify(title), topic: b.topic || title, brief: b.brief || '', language, idea_id: b.idea_id || null,
+    aspect: format === 'long' ? '16:9' : '9:16', duration_s: format === 'long' ? Math.min(600, Math.max(90, dur)) : Math.min(58, Math.max(20, dur)),
+    motion: { category: S.CATEGORIES.includes(b.category) ? b.category : 'facts', format, tone: String(b.tone || '').slice(0, 80), theme }, stage: 'plan', status: 'idle',
+  });
+  fs.mkdirSync(path.join(agent.projectRoot(p), 'motion'), { recursive: true });
+  store.addEvent(p.id, 'system', `Motion Graphics film created (${language}, ${format === 'long' ? 'long video' : 'Short'}, ${p.motion.category})`);
+  if (b.idea_id) store.updateIdea(b.idea_id, { project_id: p.id, status: 'production' });
+  if (autostart) require('./motion/film').start(p.id);
+  return store.getProject(p.id);
+}
+
 function startOrResume(pid) {
   const p = store.getProject(pid);
   if (!p) throw new Error('Film not found');
+  if (p.kind === 'motion') {
+    if (p.status === 'awaiting_approval') throw new Error('Waiting for your approval - approve or request changes first.');
+    if (p.status === 'done') throw new Error('This film is finished. Edit scenes in the Scenes tab, then press Render.');
+    return require('./motion/film').start(pid);
+  }
   if (p.status === 'awaiting_approval') throw new Error('Waiting for your approval - approve or request changes first.');
   if (agent.isRunning(pid)) return 'already running';
   if (p.status === 'done' || p.stage === 'done') throw new Error('This film is finished. To change something, send the agent a message describing the change (for example "make the intro shorter").');
@@ -53,7 +78,7 @@ function makeFilmFromIdea(iid, autostart = true) {
   const idea = store.getIdea(iid);
   if (!idea) throw new Error('Idea not found');
   if (idea.project_id && store.getProject(idea.project_id)) return store.getProject(idea.project_id);
-  return createProject({ title: idea.title, topic: idea.notes || idea.title, idea_id: idea.id }, autostart);
+  return createProject({ title: idea.title, topic: idea.notes || idea.title, idea_id: idea.id, ...(idea.film_type === 'motion' ? { kind: 'motion', category: idea.motion_category, format: idea.motion_format } : {}) }, autostart);
 }
 
 const safeFilename = (name) => String(name || 'file').replace(/[^\w.\- ]+/g, '_').slice(0, 120);

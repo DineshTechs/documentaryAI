@@ -80,6 +80,7 @@ async function run(job) {
     try { R.cleanup(job.root, JSON.parse(fs.readFileSync(job.plan_file, 'utf8'))); } catch (_) { /* */ }
   } finally {
     clearInterval(beat);
+    if (job.pid) { try { require('./film').onJobDone(get(job.id)); } catch (_) { /* the film is marked on the next look */ } }
     stopAsked.delete(job.id);
     current = null;
   }

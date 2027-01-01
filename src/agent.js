@@ -266,7 +266,9 @@ class Runner {
   log(line) { this.live.push(String(line).slice(0, 300)); if (this.live.length > 200) this.live.splice(0, this.live.length - 200); }
 }
 const RUNNERS = new Map();
-const isRunning = (pid) => !!(RUNNERS.get(Number(pid)) && RUNNERS.get(Number(pid)).running);
+// Motion Graphics films (kind "motion") have their own pipeline (src/motion/film.js); these entry points hand them over
+const motionOf = (pid) => { const p = store.getProject(Number(pid)); return p && p.kind === 'motion' ? require('./motion/film') : null; };
+const isRunning = (pid) => !!(RUNNERS.get(Number(pid)) && RUNNERS.get(Number(pid)).running) || !!(motionOf(pid) && motionOf(pid).isRunning(pid));
 function liveOutput(pid) {
   const r = RUNNERS.get(Number(pid));
   if (!r) return { running: false, current: null, lines: [] };
@@ -283,6 +285,7 @@ function withRenderSlot(fn) {
 
 function start(pid) {
   pid = Number(pid);
+  if (motionOf(pid)) return motionOf(pid).start(pid) === 'started';
   if (isRunning(pid)) return false;
   const r = new Runner(pid);
   r.running = true;
@@ -293,6 +296,7 @@ function start(pid) {
 }
 
 function stop(pid) {
+  if (motionOf(pid)) return motionOf(pid).stop(pid);
   const r = RUNNERS.get(Number(pid));
   if (r) { r.cancelled = true; if (r.job) r.job.cancel(); }
   const p = store.getProject(pid);
@@ -301,6 +305,13 @@ function stop(pid) {
 
 function sendUserMessage(pid, text) {
   pid = Number(pid);
+  if (motionOf(pid)) {
+    const pm = store.getProject(pid);
+    if (pm.status === 'awaiting_approval') return motionOf(pid).respond(pid, false, text);
+    store.addEvent(pid, 'user', text);
+    store.addEvent(pid, 'system', 'Motion films are changed in the Scenes tab (edit a scene, then Render), or by requesting changes when the film asks for approval.');
+    return 'noted';
+  }
   const p = store.getProject(pid);
   store.addEvent(pid, 'user', text);
   if (isRunning(pid)) { RUNNERS.get(pid).inbox.push(text); return 'queued'; }
@@ -312,6 +323,7 @@ function sendUserMessage(pid, text) {
 
 function respondApproval(pid, approved, feedback = '', alreadyLogged = false) {
   pid = Number(pid);
+  if (motionOf(pid)) return motionOf(pid).respond(pid, approved, feedback, alreadyLogged);
   const p = store.getProject(pid);
   const pending = p && p.pending;
   if (!pending) return 'no pending approval';
@@ -435,6 +447,7 @@ Reply as JSON: {"title": "...", "topic": "..."}`, 'You correct typos. Reply with
 }
 
 async function kickoff(pid) {
+  if (motionOf(pid)) return motionOf(pid).start(Number(pid)) === 'started';
   if (!store.getMessages(Number(pid)).length) await fixTitleTypos(Number(pid));
   const p = store.getProject(pid);
   if (store.getMessages(p.id).length) return start(p.id);
@@ -1090,6 +1103,7 @@ async function loop(r) {
 // Render without the agent (from the web app's Preview tab or Telegram).
 function manualRender(pid, quality = 'final') {
   pid = Number(pid);
+  if (motionOf(pid)) return motionOf(pid).renderNow(pid);
   if (isRunning(pid)) throw new Error('The agent is working on this film. Stop it first or let it finish.');
   const p = store.getProject(pid);
   const r = new Runner(pid);

@@ -5,6 +5,8 @@ const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const STAGES = ["story", "voice", "images", "scene", "review", "render", "done"];
+const MOTION_STAGES = ["plan", "voice", "preview", "render", "done"]; // Motion Graphics films
+const stagesOf = (p) => (p && p.kind === "motion" ? MOTION_STAGES : STAGES);
 let LOOKS = { auto: "Auto (the AI picks per subject)" };
 const IDEA_COLS = [["idea", "📋 Queue · autopilot order"], ["research", "🔍 Research (queued)"], ["production", "🎞 In production"], ["scheduled", "⏰ Ready / scheduled"], ["published", "✅ Published"]];
 let META = null;
@@ -228,16 +230,17 @@ async function route() {
 window.addEventListener("hashchange", route);
 
 // ------------------------------------------------------------ films dashboard
-function miniSteps(stage) {
-  const ci = STAGES.indexOf(stage);
-  return `<div class="mini-steps">${STAGES.slice(0, 6).map((s, i) => `<i class="${i < ci || stage === "done" ? "done" : i === ci ? "cur" : ""}" title="${s}"></i>`).join("")}</div>`;
+function miniSteps(stage, kind) {
+  const L = stagesOf({ kind }), ci = L.indexOf(stage);
+  return `<div class="mini-steps">${L.slice(0, L.length - 1).map((s, i) => `<i class="${i < ci || stage === "done" ? "done" : i === ci ? "cur" : ""}" title="${s}"></i>`).join("")}</div>`;
 }
 
 async function viewFilms() {
   const main = shell("films", `<div class="top"><div class="grow"><h1>Films</h1><div class="sub">Each film goes through story → voice → images → scene → review → render, with your approval at each key step.</div></div>
-    <button id="new-short" title="Vertical 9:16 video for YouTube Shorts">＋ New Short</button> <button class="primary" id="new">＋ New film</button></div><div id="body"><div class="spin"></div></div>`);
+    <button id="new-motion" title="Animated explainer with charts, numbers and icons (Hinglish by default)">＋ Motion Graphics</button> <button id="new-short" title="Vertical 9:16 video for YouTube Shorts">＋ New Short</button> <button class="primary" id="new">＋ New film</button></div><div id="body"><div class="spin"></div></div>`);
   $("#new").onclick = () => newFilmModal();
   $("#new-short").onclick = () => newFilmModal({ aspect: "9:16" });
+  $("#new-motion").onclick = () => motionFilmModal();
   const list = await api("/api/projects");
   const n = (f) => list.filter(f).length;
   const body = $("#body");
@@ -254,8 +257,8 @@ async function viewFilms() {
       <div class="card stat"><b style="color:var(--green)">${n((p) => p.youtube && p.youtube.youtube_id)}</b><span>On YouTube</span></div></div>
     <div class="grid">${list.map((p) => `<div class="card film" data-id="${p.id}">
       <div style="display:flex;justify-content:space-between;gap:8px;align-items:start"><h3>${esc(p.title)}</h3><span class="pill ${p.running ? "running" : p.status}">${statusLabel(p.running ? "running" : p.status)}</span></div>
-      <div class="topic">${esc(p.topic || "")}</div>${miniSteps(p.stage)}
-      <div class="hint" style="display:flex;justify-content:space-between"><span>Stage: <b style="color:var(--text)">${p.stage}</b> · ${p.duration_s}s · ${esc(p.look)}</span><span>${p.aspect === "9:16" ? '<span class="tag short">Short</span> ' : ""}${p.language && p.language !== "English" ? `<span class="tag">${esc(p.language)}</span> ` : ""}${p.usage && p.usage.calls ? `💰 ${costLabel(p.usage)} · ` : ""}${p.eta && p.stage !== "done" && p.status !== "done" && p.status !== "new" ? `⏱ ≈ ${fmtDur(p.eta.left_s)} left · ` : ""}${ago(p.updated)}</span></div>
+      <div class="topic">${esc(p.topic || "")}</div>${miniSteps(p.stage, p.kind)}
+      <div class="hint" style="display:flex;justify-content:space-between"><span>Stage: <b style="color:var(--text)">${p.stage}</b> · ${p.duration_s}s${p.kind === "motion" ? "" : ` · ${esc(p.look)}`}</span><span>${p.kind === "motion" ? '<span class="tag motion">🎨 Motion</span> ' : ""}${p.aspect === "9:16" ? '<span class="tag short">Short</span> ' : ""}${p.language && p.language !== "English" ? `<span class="tag">${esc(p.language)}</span> ` : ""}${p.usage && p.usage.calls ? `💰 ${costLabel(p.usage)} · ` : ""}${p.eta && p.stage !== "done" && p.status !== "done" && p.status !== "new" ? `⏱ ≈ ${fmtDur(p.eta.left_s)} left · ` : ""}${ago(p.updated)}</span></div>
       ${p.youtube && p.youtube.youtube_id ? `<div class="hint" style="color:var(--green);margin-top:6px">▶ youtu.be/${esc(p.youtube.youtube_id)}</div>` : ""}
     </div>`).join("")}</div>`;
   $$(".film", body).forEach((c) => (c.onclick = () => (location.hash = `#/films/${c.dataset.id}`)));
@@ -311,7 +314,9 @@ const fmtLen = (sec) => (sec >= 120 ? `${Math.round(sec / 6) / 10} minutes` : `$
 const lengthOptions = (aspect, sel) => (aspect === "9:16" ? LENGTHS_SHORT : LENGTHS_LONG).map(([v, t]) => `<option value="${v}" ${v === sel ? "selected" : ""}>${t}</option>`).join("");
 
 function newFilmModal(prefill = {}) {
+  if (prefill.film_type === "motion" || prefill.kind === "motion") return motionFilmModal(prefill);
   modal(`<h2>${prefill.aspect === "9:16" ? "New YouTube Short" : "New film"}</h2>
+    <div class="hint" style="margin-top:-6px">Documentary with narration over photos and video. <a href="#" id="f-to-motion">Make a Motion Graphics explainer instead →</a></div>
     <label>Title</label><input id="f-title" value="${esc(prefill.title || "")}" placeholder="The Wright Brothers: 12 Seconds">
     <label>Topic & angle</label><textarea id="f-topic" placeholder="What is the story? What should the viewer feel or learn?">${esc(prefill.notes || "")}</textarea>
     <label>Extra brief (optional)</label><textarea id="f-brief" style="min-height:60px" placeholder="Must-include facts, sources to use, tone, things to avoid…"></textarea>
@@ -326,6 +331,7 @@ function newFilmModal(prefill = {}) {
     <label style="display:flex;gap:8px;align-items:center;margin-top:14px"><input type="checkbox" id="f-auto" checked style="width:auto"> Start the agent right away</label>
     <div class="actions"><button data-close>Cancel</button><button class="primary" id="f-go">Create film</button></div>`, (m, close) => {
     filmModelCombo("f-prov", "f-model", m);
+    $("#f-to-motion", m).onclick = (e) => { e.preventDefault(); motionFilmModal({ ...prefill, title: $("#f-title", m).value, notes: $("#f-topic", m).value }); };
     const showEta = async () => {
       try {
         const e = await api(`/api/eta?duration=${$("#f-dur", m).value}`);
@@ -349,16 +355,49 @@ function newFilmModal(prefill = {}) {
   });
 }
 
+// ------------------------------------------------------------ Motion Graphics: new film
+const MOTION_CATS = [["money", "Money & personal finance (concepts only, no advice)"], ["science", "Science"], ["history", "History"], ["facts", "Facts & how things work"], ["tech", "Technology"], ["health", "Health (general information)"], ["general", "General knowledge"], ["news", "News (always waits for your approval)"]];
+async function motionFilmModal(prefill = {}) {
+  let ms = { language: "Hinglish", theme: "", themes: ["classic"], theme_colors: {} };
+  try { ms = await api("/api/motion/settings"); } catch (_) { /* older server */ }
+  const themeOpts = (sel) => `<option value="">Vary between films</option>` + ms.themes.map((t) => `<option value="${t}" ${t === sel ? "selected" : ""}>${esc((ms.theme_colors[t] || {}).name || (t === "channel" ? "Channel colours" : t))}</option>`).join("");
+  const cats = ms.categories ? MOTION_CATS.filter(([k]) => ms.categories.includes(k)) : MOTION_CATS;
+  modal(`<h2>🎨 New Motion Graphics film</h2>
+    <div class="hint" style="margin-top:-6px">An animated explainer: big numbers, charts, formulas, icons, a narration voice and music. Numbers are calculated by the app, facts need sources, and you approve the script and the scene previews.</div>
+    <label>Title</label><input id="m-title" value="${esc(prefill.title || "")}" placeholder="Mehngai aapke ₹100 ko kaise chhota karti hai">
+    <label>Topic & angle</label><textarea id="m-topic" placeholder="What should the viewer understand at the end?">${esc(prefill.notes || prefill.topic || "")}</textarea>
+    <div class="row"><div><label>Category</label><select id="m-cat">${cats.map(([k, t]) => `<option value="${k}" ${k === (prefill.motion_category || "facts") ? "selected" : ""}>${t}</option>`).join("")}</select></div>
+      <div><label>Format</label><select id="m-fmt"><option value="short">YouTube Short · 9:16, 30-55 s</option><option value="long" ${prefill.motion_format === "long" ? "selected" : ""}>Long video · 16:9</option></select></div></div>
+    <div class="row"><div><label>Length</label><select id="m-dur"></select></div>
+      <div><label>Language of the video</label><select id="m-lang">${["Hinglish", "Hindi", "English"].map((l) => `<option ${l === (ms.language || "Hinglish") ? "selected" : ""}>${l}</option>`).join("")}</select><div class="hint">Only the script, voice, on-screen text and subtitles; the app stays in English.</div></div></div>
+    <div class="row"><div><label>Theme</label><select id="m-theme">${themeOpts(ms.theme || "")}</select></div>
+      <div><label>Tone (optional)</label><input id="m-tone" placeholder="friendly, curious, a bit funny"></div></div>
+    <label style="display:flex;gap:8px;align-items:center;margin-top:14px"><input type="checkbox" id="m-auto" checked style="width:auto"> Start right away</label>
+    <div class="actions"><button data-close>Cancel</button><button class="primary" id="m-go">Create</button></div>`, (m, close) => {
+    const lens = () => ($("#m-fmt", m).value === "long" ? [[120, "2 min"], [180, "3 min"], [240, "4 min"], [360, "6 min"], [480, "8 min"]] : [[30, "30 s"], [40, "40 s"], [50, "50 s"]]);
+    const fill = () => { $("#m-dur", m).innerHTML = lens().map(([v, t], i) => `<option value="${v}" ${i === 1 ? "selected" : ""}>${t}</option>`).join(""); };
+    fill(); $("#m-fmt", m).onchange = fill;
+    $("#m-go", m).onclick = (e) => act(e.target, async () => {
+      const p = await api("/api/projects", { method: "POST", body: { kind: "motion", title: $("#m-title", m).value, topic: $("#m-topic", m).value || $("#m-title", m).value,
+        category: $("#m-cat", m).value, format: $("#m-fmt", m).value, duration_s: +$("#m-dur", m).value, language: $("#m-lang", m).value, theme: $("#m-theme", m).value, tone: $("#m-tone", m).value,
+        autostart: $("#m-auto", m).checked, idea_id: prefill.id || null } });
+      close(); location.hash = `#/films/${p.id}`;
+    });
+  });
+}
+
 // ------------------------------------------------------------ project view
 const PV = { pid: null, after: 0, files: [], tab: "files", selected: null, project: null, lastFileRefresh: 0 };
 
 async function viewProject(pid) {
   const qTab = new URLSearchParams(location.hash.split("?")[1] || "").get("tab");
-  Object.assign(PV, { pid, after: 0, loaded: false, unseen: 0, selected: null, tab: qTab || (PV.pid === pid ? PV.tab : "files") });
+  Object.assign(PV, { pid, after: 0, loaded: false, unseen: 0, selected: null, tab: qTab || (PV.pid === pid ? PV.tab : null) });
   const main = shell("films", `<div class="spin"></div>`);
   let p;
   try { p = await api(`/api/projects/${pid}`); } catch (e) { main.innerHTML = `<div class="empty">Film not found. <a href="#/">Back</a></div>`; return; }
   PV.project = p;
+  const motion = p.kind === "motion";
+  if (!PV.tab || (PV.tab === "scenes" && !motion) || (PV.tab === "pictures" && motion)) PV.tab = motion ? "scenes" : "files";
   main.innerHTML = `
     <div class="top"><a href="#/" class="btn ghost">←</a><div class="grow"><h1 id="p-title" style="margin:0">${esc(p.title)}</h1><div class="sub" id="p-sub"></div></div>
       <span id="p-pill"></span><span id="p-actions"></span>
@@ -368,10 +407,10 @@ async function viewProject(pid) {
       <section class="card"><div id="approval"></div>
         <h3 style="display:flex;justify-content:space-between;align-items:center">Agent <span style="display:flex;gap:10px;align-items:center"><span class="hint" id="p-model"></span><select id="feed-order" class="sm" title="Order of the activity log"><option value="new">Newest first</option><option value="old">Oldest first</option></select><label class="follow" title="Keep showing the newest entry as the agent works"><input type="checkbox" id="feed-follow"> Follow</label><button class="sm ghost" id="clear-log" title="Clear this film's activity log. The agent's memory and the files stay.">🧹 Clear log</button></span></h3>
         <div id="live-top"></div><div class="feed-wrap"><div class="feed" id="feed"></div><button class="sm feed-new" id="feed-new" style="display:none"></button></div><div id="live"></div>
-        <div class="composer"><textarea id="msg" placeholder="Message the agent… (Ctrl+Enter to send)"></textarea><button class="primary" id="send">Send</button></div>
+        <div class="composer"><textarea id="msg" placeholder="${motion ? "Notes for this film… (to change scenes use the Scenes tab; to rewrite the script, request changes when it asks for approval)" : "Message the agent… (Ctrl+Enter to send)"}"></textarea><button class="primary" id="send">Send</button></div>
       </section>
       <section class="card"><div class="tabs" id="tabs">
-        ${[["files", "Files"], ["pictures", "🖼 Pictures"], ["preview", "Preview"], ["publish", "Publish to YouTube"], ["details", "Details"]].map(([k, t]) => `<button data-t="${k}">${t}</button>`).join("")}
+        ${(motion ? [["scenes", "🎨 Scenes"], ["preview", "Preview"], ["publish", "Publish to YouTube"], ["files", "Files"], ["details", "Details"]] : [["files", "Files"], ["pictures", "🖼 Pictures"], ["preview", "Preview"], ["publish", "Publish to YouTube"], ["details", "Details"]]).map(([k, t]) => `<button data-t="${k}">${t}</button>`).join("")}
         </div><div id="tab"></div></section>
     </div>`;
   $("#send").onclick = sendMsg;
@@ -405,7 +444,14 @@ function renderHeader(p) {
     ? ` <span class="cost-chip" title="AI cost so far (estimate). Breakdown: Details tab.">💰 ${costLabel(p.usage)} · ${toks(totalToks(p.usage))} tokens</span>` : "");
   $("#p-model").textContent = `${p.provider || "priority list"}${p.model ? " · " + p.model : ""}`;
   const acts = $("#p-actions");
-  if (p.running) acts.innerHTML = `<button class="danger" id="b-stop">■ Stop</button>`;
+  if (p.kind === "motion") {
+    if (p.running) acts.innerHTML = `<button class="danger" id="b-stop">■ Stop</button>`;
+    else if (p.status === "awaiting_approval") acts.innerHTML = "";
+    else if (p.status === "done" || p.stage === "done") acts.innerHTML = `<span class="hint">✓ Finished</span> <button class="sm" id="b-mrender" title="Draws the film again from the Scenes tab (only changed scenes are redrawn)">🎬 Render again</button>`;
+    else acts.innerHTML = `<button class="primary" id="b-start">${p.status === "new" || (p.status === "idle" && p.stage === "plan") ? "▶ Start" : "▶ Resume"}</button>${["preview", "render"].includes(p.stage) ? ' <button class="sm" id="b-mrender">🎬 Render film</button>' : ""}`;
+    const mr = $("#b-mrender");
+    if (mr) mr.onclick = (e) => act(e.target, async () => { await api(`/api/projects/${p.id}/motion/render`, { method: "POST" }); toast("Rendering in the background"); renderHeader(await api(`/api/projects/${p.id}`)); });
+  } else if (p.running) acts.innerHTML = `<button class="danger" id="b-stop">■ Stop</button>`;
   else if (p.status === "awaiting_approval") acts.innerHTML = "";
   else if (p.status === "done" || p.stage === "done") acts.innerHTML = `<span class="hint" title="To change something, write it to the agent below, e.g. &quot;make the intro shorter&quot;. That restarts it for the change.">✓ Finished</span>
     <button class="sm" id="b-fixvis" title="Check every narration line against the pictures on screen and replace the ones that don't show what is being said; then render again">🖼 Fix visuals</button>
@@ -425,8 +471,8 @@ function renderHeader(p) {
   const b1 = $("#b-start"), b2 = $("#b-stop");
   if (b1) b1.onclick = (e) => act(e.target, async () => { renderHeader(await api(`/api/projects/${p.id}/start`, { method: "POST" })); });
   if (b2) b2.onclick = (e) => act(e.target, async () => { await api(`/api/projects/${p.id}/stop`, { method: "POST" }); toast("Stopping…"); });
-  const ci = STAGES.indexOf(p.stage);
-  $("#stepper").innerHTML = STAGES.map((s, i) => `<div class="st ${i < ci || p.stage === "done" ? "done" : i === ci ? "cur" : ""}"><i></i>${s}</div>`).join("");
+  const SL = stagesOf(p), ci = SL.indexOf(p.stage);
+  $("#stepper").innerHTML = SL.map((s, i) => `<div class="st ${i < ci || p.stage === "done" ? "done" : i === ci ? "cur" : ""}"><i></i>${s}</div>`).join("");
   $("#eta").innerHTML = etaText(p);
   renderApproval(p);
 }
@@ -443,15 +489,17 @@ function renderApproval(p) {
   if (box.dataset.key === key) return;
   box.dataset.key = key;
   const files = p.pending.files || [];
-  const pics = p.pending.kind === "pictures";
+  const pics = p.pending.kind === "pictures", scenesAsk = p.pending.kind === "motion_preview";
   if (pics && PV.tab !== "pictures") { PV.tab = "pictures"; renderTab(); } // show the storyboard right away
+  if (scenesAsk && PV.tab !== "scenes") { PV.tab = "scenes"; renderTab(); }
   box.innerHTML = `<div class="approval"><h3>✋ ${esc(p.pending.title)}</h3><div class="md">${md(p.pending.summary)}</div>
-    ${pics ? `<button class="sm" id="ap-pics" style="margin:6px 0">🖼 Open the Pictures tab</button>` : ""}
+    ${pics ? `<button class="sm" id="ap-pics" style="margin:6px 0">🖼 Open the Pictures tab</button>` : ""}${scenesAsk ? `<button class="sm" id="ap-scenes" style="margin:6px 0">🎨 Open the Scenes tab</button>` : ""}${p.pending.manual ? `<div class="hint warn">News film: this always waits for you, also under Autopilot.</div>` : ""}
     ${files.length ? `<div class="files thumbs">${files.map((f) => fileThumb(p.id, f)).join("")}</div>` : ""}
     <textarea id="fb" placeholder="Notes or requested changes (optional for approval)"></textarea>
     <div style="display:flex;gap:8px"><button class="primary" id="ap-yes">✓ Approve & continue</button><button id="ap-no">Request changes</button></div></div>`;
   $$("[data-open]", box).forEach((b) => (b.onclick = () => openFile(b.dataset.open)));
   if ($("#ap-pics")) $("#ap-pics").onclick = () => { PV.tab = "pictures"; renderTab(); };
+  if ($("#ap-scenes")) $("#ap-scenes").onclick = () => { PV.tab = "scenes"; renderTab(); };
   $("#ap-yes").onclick = (e) => act(e.target, async () => { await api(`/api/projects/${p.id}/approve`, { method: "POST", body: { approved: true, feedback: $("#fb").value } }); box.innerHTML = ""; box.dataset.key = ""; });
   $("#ap-no").onclick = (e) => act(e.target, async () => {
     if (!$("#fb").value.trim()) { $("#fb").focus(); throw new Error("Describe the changes you want"); }
@@ -599,8 +647,121 @@ function renderTab() {
   if (PV.tab === "files") return tabFiles(el);
   if (PV.tab === "preview") return tabPreview(el);
   if (PV.tab === "pictures") return tabPictures(el);
+  if (PV.tab === "scenes") return tabScenes(el);
   if (PV.tab === "publish") return tabPublish(el);
   return tabDetails(el);
+}
+
+// ------------------------------------------------------------ Motion Graphics: the scene editor
+const MS = { state: null, scenes: null, dirty: false, timer: null };
+const TEMPLATE_HELP = { hook: "Opening line + big visual", quantity: "Count of icons that changes", line_chart: "A line that goes up or down", bar_compare: "2-4 bars side by side", formula: "72 ÷ 6 = 12", timeline: "3-6 dates", fact_card: "One big number with its source", list: "3-5 points", before_after: "Then vs now", closing: "Takeaway + call to action" };
+async function tabScenes(el, keep) {
+  clearTimeout(MS.timer);
+  const pid = PV.pid;
+  if (!keep || !MS.state) el.innerHTML = `<div class="spin"></div>`;
+  let st;
+  try { st = await api(`/api/projects/${pid}/motion`); } catch (e) { el.innerHTML = `<p class="hint warn">${esc(e.message)}</p>`; return; }
+  if (PV.tab !== "scenes" || PV.pid !== pid) return;
+  MS.state = st;
+  if (!keep || !MS.dirty) { MS.scenes = st.plan ? JSON.parse(JSON.stringify(st.plan.scenes)) : null; MS.dirty = false; }
+  const job = st.job;
+  const busy = st.running || (job && /^(queued|running)$/.test(job.state));
+  if (!st.plan) {
+    el.innerHTML = `<div class="empty"><h3>No script yet</h3><p class="hint">${st.running ? "The AI is writing the scenes…" : "Press Start to write the script."}</p></div>`;
+    if (st.running) MS.timer = setTimeout(() => PV.tab === "scenes" && tabScenes(el, true), 4000);
+    return;
+  }
+  const themeName = (t) => (st.theme_colors[t] || {}).name || t;
+  el.innerHTML = `<div class="ms-bar">
+      <label>Theme <select id="ms-theme">${st.themes.map((t) => `<option value="${t}" ${t === st.plan.theme ? "selected" : ""}>${esc(themeName(t))}</option>`).join("")}</select></label>
+      <button class="sm" id="ms-save" ${busy ? "disabled" : ""}>💾 Save changes</button>
+      <button class="sm" id="ms-stills" ${busy ? "disabled" : ""} title="Draw a picture of every scene as it is now">🖼 Refresh previews</button>
+      <button class="sm primary" id="ms-render" ${busy ? "disabled" : ""} title="Voice again if the words changed, then draw the film (unchanged scenes are reused)">🎬 Render film</button>
+      <span class="hint">${st.plan.language} · ${st.plan.format === "long" ? "long video" : "Short"} · ${esc(st.plan.category || "")}${st.total ? ` · ${st.total.toFixed(1)} s` : ""}${st.voiced ? "" : " · voice not recorded for these words yet"}</span></div>
+    ${job ? `<div class="ms-job ${esc(job.state)}">${job.state === "running" || job.state === "queued" ? `<div class="bar"><i style="width:${Math.round((job.progress || 0) * 100)}%"></i></div>` : ""}Render: <b>${esc(job.state)}</b> · ${esc(job.step || "")}${job.error ? ` · <span class="warn">${esc(job.error)}</span>` : ""}</div>` : ""}
+    ${busy ? `<p class="hint">The film is being worked on; editing is possible again when it stops or finishes.</p>` : `<p class="hint">Edit words, numbers and templates, change the order, then <b>Save</b>. Changed words are voiced again; changed pictures only redraw their scene. Each preview shows the end of its scene.</p>`}
+    <div id="ms-list"></div>`;
+  drawSceneCards(el, busy);
+  $("#ms-theme", el).onchange = () => { MS.theme = $("#ms-theme", el).value; MS.dirty = true; };
+  const save = async () => { const body = { scenes: collectScenes(el) }; if (MS.theme) body.theme = MS.theme; const r = await api(`/api/projects/${pid}/motion`, { method: "PUT", body }); MS.dirty = false; MS.theme = null; return r; };
+  $("#ms-save", el).onclick = (e) => act(e.target, async () => { await save(); await api(`/api/projects/${pid}/motion/stills`, { method: "POST" }); toast("Saved"); tabScenes(el); });
+  $("#ms-stills", el).onclick = (e) => act(e.target, async () => { if (MS.dirty) await save(); await api(`/api/projects/${pid}/motion/stills`, { method: "POST" }); tabScenes(el); });
+  $("#ms-render", el).onclick = (e) => act(e.target, async () => { if (MS.dirty) await save(); await api(`/api/projects/${pid}/motion/render`, { method: "POST" }); toast("Rendering in the background: you can leave this page"); tabScenes(el, true); });
+  if (busy) MS.timer = setTimeout(() => PV.tab === "scenes" && PV.pid === pid && tabScenes(el, true), 3000);
+}
+
+function fieldInput(name, def, v) {
+  const id = `f-${name}`;
+  if (def.type === "enum") return `<label>${name}<select data-f="${name}"><option value=""></option>${def.values.map((x) => `<option ${x === v ? "selected" : ""}>${x}</option>`).join("")}</select></label>`;
+  if (def.type === "icon") return `<label>${name}<select data-f="${name}"><option value=""></option>${MS.state.icons.map((x) => `<option ${x === v ? "selected" : ""}>${x}</option>`).join("")}</select></label>`;
+  if (def.type === "bool") return `<label class="check"><input type="checkbox" data-f="${name}" data-t="bool" ${v ? "checked" : ""}> ${name}</label>`;
+  if (def.type === "number") return `<label>${name}<input data-f="${name}" data-t="number" value="${v == null ? "" : esc(v)}"></label>`;
+  if (def.type === "text" || def.type === "numtext" || def.type === "example") return `<label>${name}${def.max ? ` <span class="hint">max ${def.max}</span>` : ""}<input data-f="${name}" data-t="${def.type}" value="${v == null ? "" : esc(v === true ? "true" : v)}" ${def.max ? `maxlength="${def.max}"` : ""}></label>`;
+  return `<label class="wide">${name} <span class="hint">(JSON)</span><textarea data-f="${name}" data-t="json" rows="3">${v == null ? "" : esc(JSON.stringify(v))}</textarea></label>`;
+}
+function drawSceneCards(el, busy) {
+  const st = MS.state, list = $("#ms-list", el);
+  list.innerHTML = MS.scenes.map((sc, i) => {
+    const defs = st.schema[sc.template] || {};
+    const still = st.stills[i];
+    return `<div class="ms-card" data-i="${i}">
+      <div class="ms-pic">${still ? `<img loading="lazy" src="${rawUrl(PV.pid, still)}&v=${st.stills_at}">` : '<div class="hint">no preview yet</div>'}<div class="ms-num">${i + 1}${st.durations ? ` · ${st.durations[i].toFixed(1)} s` : ""}</div></div>
+      <div class="ms-body">
+        <div class="ms-head"><select data-k="template" ${busy ? "disabled" : ""}>${Object.keys(st.schema).map((t) => `<option value="${t}" ${t === sc.template ? "selected" : ""}>${t} · ${TEMPLATE_HELP[t] || ""}</option>`).join("")}</select>
+          <span class="grow"></span><button class="sm ghost" data-a="up" title="Move up" ${i === 0 || busy ? "disabled" : ""}>▲</button><button class="sm ghost" data-a="down" title="Move down" ${i === MS.scenes.length - 1 || busy ? "disabled" : ""}>▼</button>
+          <button class="sm ghost" data-a="dup" title="Duplicate" ${busy ? "disabled" : ""}>⧉</button><button class="sm ghost" data-a="del" title="Delete" ${busy || MS.scenes.length <= 2 ? "disabled" : ""}>✕</button>
+          <button class="sm" data-a="clip" title="Draw this scene as a clip to watch it" ${busy ? "disabled" : ""}>▶ Scene</button></div>
+        <label class="wide">Narration <span class="hint">(subtitles)</span><textarea data-k="narration" rows="2">${esc(sc.narration || "")}</textarea></label>
+        ${sc.voice != null || st.plan.language === "Hinglish" ? `<label class="wide">Voice text <span class="hint">(what the voice says, in Devanagari)</span><textarea data-k="voice" rows="2">${esc(sc.voice || "")}</textarea></label>` : ""}
+        <div class="ms-fields">${Object.entries(defs).map(([k, d]) => fieldInput(k, d, (sc.data || {})[k])).join("")}</div>
+        ${(sc.sources || []).length ? `<div class="hint">Sources: ${sc.sources.map((x) => `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc((x.url.split("/")[2] || x.url))}</a>`).join(" · ")}</div>` : ""}
+        ${(sc.flags || []).length ? `<div class="hint warn">⚑ ${sc.flags.map(esc).join(" · ")}</div>` : ""}
+      </div></div>`;
+  }).join("");
+  $$(".ms-card", list).forEach((card) => {
+    const i = +card.dataset.i;
+    card.addEventListener("input", () => { MS.dirty = true; });
+    $("[data-k=template]", card).onchange = (e) => { MS.scenes = collectScenes(el); MS.scenes[i].template = e.target.value; MS.dirty = true; drawSceneCards(el, busy); };
+    $$("[data-a]", card).forEach((b) => (b.onclick = (e) => {
+      const a = b.dataset.a;
+      if (a === "clip") return act(e.target, async () => {
+        if (MS.dirty) { toast("Save your changes first", true); return; }
+        const r = await api(`/api/projects/${PV.pid}/motion/scene/${i}/render`, { method: "POST" });
+        modal(`<h2>Scene ${i + 1}</h2><video controls autoplay style="width:100%;max-height:70vh;background:#000" src="${rawUrl(PV.pid, r.clip)}"></video><div class="hint">No sound here: the voice and music are added to the whole film.</div><div class="actions"><button data-close>Close</button></div>`);
+      });
+      MS.scenes = collectScenes(el);
+      if (a === "up" && i > 0) [MS.scenes[i - 1], MS.scenes[i]] = [MS.scenes[i], MS.scenes[i - 1]];
+      if (a === "down" && i < MS.scenes.length - 1) [MS.scenes[i + 1], MS.scenes[i]] = [MS.scenes[i], MS.scenes[i + 1]];
+      if (a === "dup") MS.scenes.splice(i + 1, 0, JSON.parse(JSON.stringify(MS.scenes[i])));
+      if (a === "del" && confirm(`Delete scene ${i + 1}?`)) MS.scenes.splice(i, 1);
+      MS.dirty = true;
+      MS.state.stills = MS.scenes.map(() => null); MS.state.durations = null; // pictures no longer match the order
+      drawSceneCards(el, busy);
+    }));
+  });
+}
+function collectScenes(el) {
+  const out = [];
+  $$(".ms-card", el).forEach((card) => {
+    const i = +card.dataset.i, base = MS.scenes[i] || {};
+    const sc = { ...base, template: $("[data-k=template]", card).value, narration: $("[data-k=narration]", card).value, data: {} };
+    const v = $("[data-k=voice]", card); if (v) sc.voice = v.value;
+    const defs = MS.state.schema[sc.template] || {};
+    $$("[data-f]", card).forEach((inp) => {
+      const k = inp.dataset.f, t = inp.dataset.t;
+      if (!defs[k]) return;
+      let val;
+      if (t === "bool") val = inp.checked || undefined;
+      else if (t === "json") { const raw = inp.value.trim(); if (!raw) return; try { val = JSON.parse(raw); } catch (_) { throw new Error(`Scene ${i + 1}, ${k}: not valid JSON`); } }
+      else if (t === "number") { if (inp.value.trim() === "") return; val = Number(inp.value); }
+      else if (t === "numtext") { const x = inp.value.trim(); if (!x) return; val = /^-?\d+(\.\d+)?$/.test(x) ? Number(x) : x; }
+      else if (t === "example") { const x = inp.value.trim(); if (!x) return; val = x === "true" ? true : x; }
+      else { const x = inp.value; if (x === "") return; val = x; }
+      if (val !== undefined) sc.data[k] = val;
+    });
+    out.push(sc);
+  });
+  return out;
 }
 
 async function refreshFiles() {
@@ -680,7 +841,7 @@ function tabPreview(el) {
   const pvName = (f) => f.replace(/\.mp4$/i, "") + ".preview.mp4";
   const hasPv = (f) => { const a = PV.files.find((y) => y.path === f), b = PV.files.find((y) => y.path === pvName(f)); return a && b && b.mtime >= a.mtime; };
   const main = main0 && bigOf(main0) && hasPv(main0) ? pvName(main0) : main0;
-  const renderBar = `<div style="display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap"><button class="sm" id="r-draft" ${p.running ? "disabled" : ""}>Render 30 s draft</button><button class="sm" id="r-final" ${p.running ? "disabled" : ""}>Render final film</button><span class="hint">Renders film.json as it is now, without the agent.</span></div>`;
+  const renderBar = p.kind === "motion" ? "" : `<div style="display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap"><button class="sm" id="r-draft" ${p.running ? "disabled" : ""}>Render 30 s draft</button><button class="sm" id="r-final" ${p.running ? "disabled" : ""}>Render final film</button><span class="hint">Renders film.json as it is now, without the agent.</span></div>`;
   const bigNote = main0 && bigOf(main0) ? (main !== main0
     ? `<div class="hint" style="margin-bottom:6px">Showing a lighter 720p copy: the full film (${(PV.files.find((y) => y.path === main0).size / 1048576).toFixed(0)} MB) is over your hosting's 500 MB limit for playing in the browser. ⬇ MP4 downloads the full-quality film.</div>`
     : `<div class="hint warn" id="pv-big" style="margin-bottom:6px">This film is ${(PV.files.find((y) => y.path === main0).size / 1048576).toFixed(0)} MB, over your hosting's 500 MB limit for playing in the browser. <span id="pv-copy">Making a lighter 720p copy…</span></div>`) : "";
@@ -1161,11 +1322,15 @@ function ideaModal(i) {
     <label>Notes: hook, angle, sources, visuals</label><textarea id="i-n" style="min-height:120px">${esc(i.notes || "")}</textarea>
     <div class="row"><div><label>Status</label><select id="i-s">${IDEA_COLS.map(([k, t]) => `<option value="${k}" ${k === (i.status || "idea") ? "selected" : ""}>${t}</option>`).join("")}</select></div>
       <div><label>Planned release date</label><input type="date" id="i-d" value="${esc(i.publish_date || "")}"></div></div>
+    <div class="row"><div><label>Film type</label><select id="i-k"><option value="">As Autopilot is set</option><option value="documentary" ${i.film_type === "documentary" ? "selected" : ""}>Documentary</option><option value="motion" ${i.film_type === "motion" ? "selected" : ""}>🎨 Motion Graphics</option></select></div>
+      <div class="i-mo"><label>Category</label><select id="i-mc">${MOTION_CATS.map(([k, t]) => `<option value="${k}" ${k === (i.motion_category || "facts") ? "selected" : ""}>${t}</option>`).join("")}</select></div>
+      <div class="i-mo"><label>Format</label><select id="i-mf"><option value="short">Short</option><option value="long" ${i.motion_format === "long" ? "selected" : ""}>Long video</option></select></div></div>
     <div class="actions">${!isNew ? '<button class="danger" id="i-del" style="margin-right:auto">Delete</button>' : ""}
       ${!isNew && i.project_id ? `<a class="btn" href="#/films/${i.project_id}">Open film</a>` : ""}
       ${!isNew && !i.project_id ? '<button id="i-film">🎞 Make film</button>' : ""}
       <button data-close>Cancel</button><button class="primary" id="i-save">Save</button></div>`, (m, close) => {
-    const body = () => ({ title: $("#i-t", m).value, notes: $("#i-n", m).value, status: $("#i-s", m).value, publish_date: $("#i-d", m).value || null });
+    const moVis = () => $$(".i-mo", m).forEach((x) => (x.style.display = $("#i-k", m).value === "motion" ? "" : "none")); moVis(); $("#i-k", m).onchange = moVis;
+    const body = () => ({ title: $("#i-t", m).value, notes: $("#i-n", m).value, status: $("#i-s", m).value, publish_date: $("#i-d", m).value || null, film_type: $("#i-k", m).value || null, motion_category: $("#i-mc", m).value, motion_format: $("#i-mf", m).value });
     $("#i-save", m).onclick = (e) => act(e.target, async () => { await api(isNew ? "/api/ideas" : `/api/ideas/${i.id}`, { method: isNew ? "POST" : "PATCH", body: body() }); close(); drawIdeas(); });
     if ($("#i-del", m)) $("#i-del", m).onclick = () => act(null, async () => { if (!confirm("Delete this idea?")) return; await api(`/api/ideas/${i.id}`, { method: "DELETE" }); close(); drawIdeas(); });
     if ($("#i-film", m)) $("#i-film", m).onclick = async () => { await api(`/api/ideas/${i.id}`, { method: "PATCH", body: body() }); close(); newFilmModal({ ...i, ...body() }); };
@@ -1280,7 +1445,7 @@ async function loadCombo(id, loaders, fresh = false, btn = null) {
 // ------------------------------------------------------------ settings
 const SETTINGS_SECTIONS = [
   ["overview", "Overview", "◎"], ["channel", "Channel", "📺"], ["ai", "AI models", "🤖"], ["voice", "Narration voice", "🎙"],
-  ["youtube", "YouTube", "▶"], ["telegram", "Telegram", "✈"], ["autopilot", "Autopilot", "🛫"], ["research", "Research", "🔎"], ["system", "System", "⚙"],
+  ["youtube", "YouTube", "▶"], ["motion", "Motion graphics", "🎨"], ["telegram", "Telegram", "✈"], ["autopilot", "Autopilot", "🛫"], ["research", "Research", "🔎"], ["system", "System", "⚙"],
 ];
 
 // ---------- Autopilot: films on a schedule (topic → film → approvals → YouTube), its own save button
@@ -1325,20 +1490,53 @@ async function autopilotPane(box) {
     <div class="row">${field("ap-times", "Times (24 h, comma separated)", s.times.join(", "), { ph: "10:00, 18:00" })}${field("ap-per", "Films per day", s.per_day, { type: "number" })}${field("ap-tz", "Time zone", s.tz || st.tz, { ph: "Asia/Kolkata" })}</div>
     <div class="row"><div><label for="ap-src">Topics from</label><select id="ap-src"><option value="both">My saved ideas first, then trends</option><option value="ideas">Only my saved ideas</option><option value="trends">Only today's trends</option></select></div>
       ${field("ap-theme", "Theme for trends (optional)", s.theme, { ph: "e.g. Indian history, space, AI" })}
-      <div><label for="ap-fmt">Format</label><select id="ap-fmt"><option value="480">Documentary · 8 min</option><option value="600">Documentary · 10 min</option><option value="300">Documentary · 5 min</option><option value="short">YouTube Short · 60 s</option></select></div></div>
+      <div><label for="ap-kind">Film type</label><select id="ap-kind"><option value="documentary">Documentaries</option><option value="motion">Motion Graphics explainers</option><option value="alternate">Take turns: documentary, then Motion Graphics</option></select>
+        <div class="ap-mo"><label for="ap-mcat" style="margin-top:8px">Motion Graphics category</label><select id="ap-mcat">${MOTION_CATS.filter(([k]) => k !== "news").map(([k, t]) => `<option value="${k}">${t}</option>`).join("")}</select>
+        <label for="ap-mfmt" style="margin-top:8px">Motion Graphics format</label><select id="ap-mfmt"><option value="short">Short (9:16)</option><option value="long">Long video (16:9)</option></select></div>
+        <div class="hint">An idea can set its own type (Ideas → edit idea). News films always wait for your approval.</div></div>
+      <div><label for="ap-fmt">Documentary format</label><select id="ap-fmt"><option value="480">Documentary · 8 min</option><option value="600">Documentary · 10 min</option><option value="300">Documentary · 5 min</option><option value="short">YouTube Short · 60 s</option></select></div></div>
     <div class="row"><div><label for="ap-apr">Approvals</label><select id="ap-apr"><option value="auto">Approve everything automatically, after an AI quality check</option><option value="story">I approve the story (by itself after the hours below)</option></select><div class="hint">The AI check reads each step (script, beats, pictures) and sends the agent back to fix real problems, such as the wrong language, missing parts or wrong facts, up to 2 times. Films you start yourself always wait for you.</div></div>
       ${field("ap-wait", "Approve the story by itself after (hours)", s.story_wait_h, { type: "number" })}
       <div><label for="ap-up">Upload to YouTube when finished</label><select id="ap-up"><option value="schedule">Yes, scheduled: goes public at the time below (one film a day)</option><option value="private">Yes, as private (I publish it)</option><option value="unlisted">Yes, unlisted</option><option value="public">Yes, public</option><option value="off">No, I upload myself</option></select><label for="ap-ptime" style="margin-top:8px">Publish time (scheduled)</label><input id="ap-ptime" type="time" style="max-width:130px"><label for="ap-shorts" style="margin-top:8px">Shorts from each film</label><select id="ap-shorts"><option value="0">None</option><option value="1">1 Short</option><option value="2">2 Shorts</option></select><div class="hint">Cut from the finished film's best moments (same voice and pictures), linked to the full video, and uploaded like the film: scheduled Shorts go out on the free evenings in between.</div></div></div>
     <div class="btnrow"><button class="primary" id="ap-save">Save autopilot</button></div>
-    <h3>Recent autopilot films</h3>${st.runs.map((r) => `<div><a href="#/films/${r.pid}">#${r.pid} ${esc(r.title)}</a> <span class="pill ${esc(r.status)}">${esc(r.status)}</span> <span class="hint">${esc(r.why === "manual" ? "Make one now" : r.why)}</span></div>`).join("") || '<p class="hint">None yet.</p>'}
+    <h3>Recent autopilot films</h3>${st.runs.map((r) => `<div><a href="#/films/${r.pid}">#${r.pid} ${esc(r.title)}</a> <span class="pill ${esc(r.status)}">${esc(r.status)}</span> <span class="hint">${r.kind === "motion" ? "🎨 " : ""}${esc(r.why === "manual" ? "Make one now" : r.why)}</span></div>`).join("") || '<p class="hint">None yet.</p>'}
     <p class="hint" style="margin-top:14px">📱 Also in Telegram: the bot's <b>Studio</b> menu button opens this app inside Telegram (needs your https address), and /autopilot shows the status.</p>`;
   $("#ap-src").value = s.source; $("#ap-apr").value = s.approve; $("#ap-up").value = s.upload; $("#ap-ptime").value = s.publish_time || "18:30"; $("#ap-shorts").value = String(s.shorts ?? 1);
+  $("#ap-kind").value = s.film_type || "documentary"; $("#ap-mcat").value = s.motion_category || "facts"; $("#ap-mfmt").value = s.motion_format || "short";
+  const moVis = () => { $(".ap-mo").style.display = $("#ap-kind").value === "documentary" ? "none" : ""; }; moVis(); $("#ap-kind").onchange = moVis;
   $("#ap-fmt").value = s.aspect === "9:16" ? "short" : String(s.duration_s); if (!$("#ap-fmt").value) $("#ap-fmt").value = "480";
   const body = () => { const short = $("#ap-fmt").value === "short"; return { days: $$(".ap-days input").filter((c) => c.checked).map((c) => +c.value), times: $("#ap-times").value, per_day: +$("#ap-per").value, tz: $("#ap-tz").value.trim(),
-    source: $("#ap-src").value, theme: $("#ap-theme").value.trim(), duration_s: short ? 60 : +$("#ap-fmt").value, aspect: short ? "9:16" : "16:9", approve: $("#ap-apr").value, story_wait_h: +$("#ap-wait").value, upload: $("#ap-up").value, publish_time: $("#ap-ptime").value || "18:30", shorts: +$("#ap-shorts").value }; };
+    source: $("#ap-src").value, theme: $("#ap-theme").value.trim(), duration_s: short ? 60 : +$("#ap-fmt").value, aspect: short ? "9:16" : "16:9", approve: $("#ap-apr").value, story_wait_h: +$("#ap-wait").value, upload: $("#ap-up").value, publish_time: $("#ap-ptime").value || "18:30", shorts: +$("#ap-shorts").value,
+    film_type: $("#ap-kind").value, motion_category: $("#ap-mcat").value, motion_format: $("#ap-mfmt").value }; };
   $("#ap-save").onclick = (e) => act(e.target, async () => { await api("/api/autopilot", { method: "PUT", body: body() }); toast("Autopilot saved"); autopilotPane(box); });
   $("#ap-tog").onclick = (e) => act(e.target, async () => { await api("/api/autopilot", { method: "PUT", body: { ...body(), enabled: !s.enabled } }); toast(s.enabled ? "Autopilot off" : "Autopilot on"); autopilotPane(box); });
   $("#ap-run").onclick = (e) => act(e.target, async () => { const p = await api("/api/autopilot/run", { method: "POST" }); toast(`Autopilot started #${p.id}`); location.hash = `#/films/${p.id}`; });
+}
+
+// Settings → Motion graphics: default language and theme, your channel's colours, a separate YouTube channel
+async function motionPane(box) {
+  let ms;
+  try { ms = await api("/api/motion/settings"); } catch (e) { box.innerHTML = `<p class="hint warn">${esc(e.message)} (restart the app after updating)</p>`; return; }
+  const br = ms.brand || {}, base = ms.theme_colors.classic || {};
+  const COLS = [["y", "Main colour (backgrounds, highlights)"], ["ink", "Text / dark"], ["paper", "Light background"], ["red", "Warning / bad"], ["good", "Good / green"], ["mint", "Soft accent"]];
+  box.innerHTML = `<h2>Motion graphics</h2>
+    <p class="hint">Animated explainers (the <b>＋ Motion Graphics</b> button on Films). The language below is only for the videos: script, voice, on-screen text and subtitles. The app, logs and Telegram messages stay in English.</p>
+    <div class="row"><div><label for="mo-lang">Video language (default)</label><select id="mo-lang">${(ms.languages || ["Hinglish", "Hindi", "English"]).map((l) => `<option ${l === ms.language ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+      <div><label for="mo-theme">Theme (default)</label><select id="mo-theme"><option value="">Vary between films</option>${ms.themes.map((t) => `<option value="${t}" ${t === ms.theme ? "selected" : ""}>${esc((ms.theme_colors[t] || {}).name || (t === "channel" ? "Channel colours" : t))}</option>`).join("")}</select></div></div>
+    <div class="box" style="margin-top:14px"><h3>Channel colours</h3><p class="hint" style="margin-top:0">Your channel's own look, used as the theme <b>Channel colours</b>.</p>
+      <label class="check"><input type="checkbox" id="mo-brand-on" ${ms.brand ? "checked" : ""}> Use my own colours</label>
+      <div class="mo-colors">${COLS.map(([k, t]) => `<label><input type="color" data-c="${k}" value="${esc(br[k] || base[k] || "#888888")}"> ${t}</label>`).join("")}</div></div>
+    <div class="btnrow"><button class="primary" id="mo-save">Save</button></div>
+    <div class="box" style="margin-top:14px"><h3>YouTube channel for Motion Graphics films</h3>
+      <p class="hint" style="margin-top:0">Optional. Connect a second channel and Motion Graphics films are uploaded there; documentaries stay on your main channel. Not connected: they go to the main channel. It uses the same Google OAuth client as the YouTube section.</p>
+      ${ms.youtube.connected ? `<span class="pill done">connected</span> <b>${esc(ms.youtube.channel || "")}</b> <button class="sm danger" id="mo-ydis" style="margin-left:8px">Disconnect</button>` : `<span class="pill stopped">not connected</span> <button class="sm primary" id="mo-ycon" style="margin-left:8px">Connect a second channel</button><div class="hint">On Google's page, pick the Motion Graphics channel (or its brand account).</div>`}</div>`;
+  $("#mo-save").onclick = (e) => act(e.target, async () => {
+    const brand = $("#mo-brand-on").checked ? Object.fromEntries($$("[data-c]", box).map((i) => [i.dataset.c, i.value])) : null;
+    await api("/api/motion/settings", { method: "PUT", body: { language: $("#mo-lang").value, theme: $("#mo-theme").value, brand } });
+    toast("Motion graphics settings saved"); motionPane(box);
+  });
+  if ($("#mo-ycon")) $("#mo-ycon").onclick = (e) => act(e.target, async () => { const r = await api("/api/youtube/connect?account=motion"); location.href = r.url; });
+  if ($("#mo-ydis")) $("#mo-ydis").onclick = (e) => act(e.target, async () => { if (!confirm("Disconnect the Motion Graphics channel?")) return; await api("/api/youtube/disconnect", { method: "POST", body: { account: "motion" } }); motionPane(box); });
 }
 
 async function viewSettings(section = "overview") {
@@ -1377,6 +1575,7 @@ async function viewSettings(section = "overview") {
     youtube: ytStatus.connected ? ["ok", `Connected: ${ytStatus.channel || "your channel"}`] : ["todo", "Not connected (needed only for auto-upload)"],
     telegram: tg.enabled && has(tg.bot_token) ? ["ok", "Enabled"] : ["todo", "Optional: control from your phone"],
     autopilot: ["todo", "Optional: make films on a schedule"],
+    motion: ["ok", "Hinglish by default · themes · optional second YouTube channel"],
     research: ["ok", `${has(se.brave_key) ? "Brave Search" : "Wikipedia"} · video: Commons, Internet Archive, NASA${has(se.pexels_key) ? " + Pexels" : ""}${has(se.pixabay_key) ? " + Pixabay" : ""} · photos: Commons, Openverse${has(se.unsplash_key) ? ", Unsplash" : ""}${has(se.pexels_key) ? ", Pexels" : ""}${has(se.pixabay_key) ? ", Pixabay" : ""}, NASA`],
     system: dbs.backend === "mongodb" && dbs.ok ? ["ok", `MongoDB (${dbs.db})`] : dbs.error ? ["need", `Database problem: ${dbs.error}`] : ["ok", "Local files"],
   };
@@ -1524,6 +1723,7 @@ async function viewSettings(section = "overview") {
     </section>
 
     <section class="spane" data-pane="autopilot"><div id="ap-pane"><div class="spin"></div></div></section>
+    <section class="spane" data-pane="motion"><div id="mo-pane"><div class="spin"></div></div></section>
     <section class="spane" data-pane="research">
       <h2>Research</h2><p class="hint">The agent always uses Wikipedia and reads web pages. Add a Brave Search key for full web search (free tier available at brave.com/search/api).</p>
       <div class="row">${field("s-brave", "Brave Search API key (optional)", se.brave_key, { type: "password" })}<div></div></div>
@@ -1557,9 +1757,10 @@ async function viewSettings(section = "overview") {
   const show = (k) => {
     $$(".spane").forEach((p) => (p.style.display = p.dataset.pane === k ? "" : "none"));
     $$(".snav a").forEach((a) => a.classList.toggle("on", a.dataset.sec === k));
-    $("#savebar").style.display = ["overview", "system", "autopilot"].includes(k) ? "none" : "";
+    $("#savebar").style.display = ["overview", "system", "autopilot", "motion"].includes(k) ? "none" : "";
   };
   autopilotPane($("#ap-pane"));
+  motionPane($("#mo-pane"));
   if ($("#sys-load")) $("#sys-load").onclick = () => sysUse($("#sys-use"));
   show(section);
   $$(".snav a, .crow").forEach((a) => (a.onclick = (e) => {

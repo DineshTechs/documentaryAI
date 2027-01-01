@@ -405,3 +405,32 @@ label.follow input { margin: 0; }
 .tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 .tbl th, .tbl td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line, #2a2a2a); }
 .tbl th { color: var(--muted, #999); font-weight: 600; }
+
+/* Motion Graphics: scene editor */
+.tag.motion { background: rgba(246, 179, 25, .16); color: #f6b319; }
+.ms-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+.ms-bar label { display: flex; gap: 6px; align-items: center; margin: 0; }
+.ms-bar select { width: auto; }
+.ms-job { background: var(--panel2); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 10px; margin-bottom: 10px; font-size: 13px; }
+.ms-job.error { border-color: var(--red); }
+.ms-job .bar { height: 6px; background: var(--line); border-radius: 3px; margin-bottom: 6px; overflow: hidden; }
+.ms-job .bar i { display: block; height: 100%; background: var(--amber); transition: width .5s; }
+.ms-card { display: flex; gap: 12px; border: 1px solid var(--line); border-radius: var(--radius); padding: 10px; margin-bottom: 10px; background: var(--panel2); }
+.ms-pic { flex: 0 0 150px; position: relative; }
+.ms-pic img { width: 150px; border-radius: 6px; display: block; }
+.ms-pic .hint { width: 150px; height: 120px; display: flex; align-items: center; justify-content: center; border: 1px dashed var(--line); border-radius: 6px; }
+.ms-num { position: absolute; top: 4px; left: 4px; background: rgba(0, 0, 0, .65); color: #fff; font-size: 12px; padding: 1px 6px; border-radius: 4px; }
+.ms-body { flex: 1; min-width: 0; }
+.ms-head { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; flex-wrap: wrap; }
+.ms-head select { width: auto; max-width: 100%; flex: 1 1 200px; }
+.ms-head .grow { flex: 0 0 0; }
+.ms-body label { display: block; font-size: 12px; color: var(--muted); margin: 4px 0; }
+.ms-body textarea { min-height: 0; }
+.ms-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 4px 10px; }
+.ms-fields .wide, .ms-fields label:has(textarea) { grid-column: 1 / -1; }
+.ms-fields label.check { display: flex; gap: 6px; align-items: center; }
+.mo-colors { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px 14px; margin-top: 8px; }
+.mo-colors label { display: flex; gap: 8px; align-items: center; margin: 0; }
+.mo-colors input[type=color] { width: 44px; height: 30px; padding: 0; border: 0; background: none; }
+@media (max-width: 640px) { .ms-card { flex-direction: column; } .ms-pic, .ms-pic img { width: 100%; flex: none; } }
+.ms-fields textarea, .ms-body textarea { min-height: 42px; }
