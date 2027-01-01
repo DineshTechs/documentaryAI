@@ -103,6 +103,31 @@ const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } 
 const domainOf = (h) => (h || '').split('.').slice(-2).join('.');
 function textsOf(d) { const out = []; const walk = (x) => { if (typeof x === 'string') out.push(x); else if (Array.isArray(x)) x.forEach(walk); else if (x && typeof x === 'object') Object.values(x).forEach(walk); }; walk(d); return out; }
 
+// numbers said as words. 1 and 2 are left out ("ek" is also "a", "do" also "give"); "X sau" is X×100; a number
+// before hazaar/lakh/crore is left out (the screen writes those many ways)
+const NUMERIC = new Set(['quantity', 'line_chart', 'bar_compare', 'before_after', 'formula', 'fact_card']);
+const NUM_WORDS = {
+  teen: 3, chaar: 4, char: 4, paanch: 5, panch: 5, chhe: 6, chhah: 6, saat: 7, aath: 8, nau: 9, das: 10, gyaarah: 11, gyarah: 11,
+  baarah: 12, barah: 12, pandrah: 15, bees: 20, pachchees: 25, pachees: 25, chaubees: 24, tees: 30, chaalees: 40, chalis: 40, chaalis: 40,
+  pachaas: 50, pachas: 50, sattar: 70, bahattar: 72, assi: 80, nabbe: 90, sau: 100,
+  'तीन': 3, 'चार': 4, 'पांच': 5, 'पाँच': 5, 'छह': 6, 'छः': 6, 'सात': 7, 'आठ': 8, 'नौ': 9, 'दस': 10, 'ग्यारह': 11, 'बारह': 12, 'पंद्रह': 15, 'पन्द्रह': 15,
+  'बीस': 20, 'चौबीस': 24, 'पच्चीस': 25, 'तीस': 30, 'चालीस': 40, 'पचास': 50, 'साठ': 60, 'सत्तर': 70, 'बहत्तर': 72, 'अस्सी': 80, 'नब्बे': 90, 'सौ': 100,
+};
+const BIG = /^(hazaar|hazar|hajaar|lakh|lac|crore|karod|करोड़|करोड|लाख|हज़ार|हजार)$/i;
+function spokenNumbers(text) {
+  const w = String(text || '').toLowerCase().replace(/[।,.?!;:"'()]/g, ' ').split(/\s+/).filter(Boolean);
+  const out = [];
+  for (let i = 0; i < w.length; i++) {
+    const v = NUM_WORDS[w[i]];
+    if (typeof v !== 'number') continue;
+    if (w[i + 1] && BIG.test(w[i + 1])) { i++; continue; }
+    if (v < 100 && (w[i + 1] === 'sau' || w[i + 1] === 'सौ')) { if (!(w[i + 2] && BIG.test(w[i + 2]))) out.push(v * 100); i += 1; continue; }
+    if (v === 100 && i && typeof NUM_WORDS[w[i - 1]] === 'number') continue;
+    out.push(v);
+  }
+  return out;
+}
+
 function check(raw, o) {
   const errors = [], warnings = [];
   if (!raw || typeof raw !== 'object') return { errors: ['the reply is not a JSON object'], warnings };
@@ -168,6 +193,12 @@ function check(raw, o) {
     const said = [...nar.matchAll(/\d[\d,.]*/g)].map((m) => m[0].replace(/,/g, '').replace(/\.$/, '')).filter((x) => x.length);
     const odd = said.filter((x) => !shown.has(x) && !shown.has(String(+x)) && !shown.has(String(Math.round(+x))));
     if (odd.length) errors.push(`${where}: the narration says ${odd.map((x) => `"${x}"`).join(', ')} but the screen does not show it; make the narration and the on-screen figures match`);
+    // the same for numbers said as words ("sirf paanch", "सिर्फ़ पाँच") in scenes that show figures
+    if ((Array.isArray(scene.calc) && scene.calc.length) || NUMERIC.has(scene.template)) {
+      for (const [k, v] of Object.entries(scene.data || {})) if (Array.isArray(v)) shown.add(String(v.length)); // "teen baatein" with 3 items
+      const wrong = [...new Set([...spokenNumbers(nar), ...spokenNumbers(voice)])].filter((n) => !shown.has(String(n)));
+      if (wrong.length) errors.push(`${where}: the voice says ${wrong.join(', ')} (as a word) but the screen shows ${[...shown].filter((x) => /^\d+$/.test(x)).slice(0, 8).join(', ') || 'no such number'}. Do not work out results yourself: write the calc reference in the narration and voice ("{b}") so the app fills in the real number`);
+    }
     const factual = /\d/.test(textsOf(scene.data).join(' ').replace(/\{[^}]*\}/g, '')) || /\b(1[5-9]\d\d|20\d\d)\b/.test(nar);
     const calcOnly = Array.isArray(scene.calc) && scene.calc.length && !/\b(1[5-9]\d\d|20\d\d)\b/.test(nar + textsOf(scene.data).join(' '));
     if (factual && !srcs.length && !isExample && !calcOnly && !['hook', 'closing'].includes(scene.template)) warnings.push(`${where}: shows figures or dates without a source URL; add a source or mark it as an example`);
@@ -275,4 +306,4 @@ async function checkSources(plan, { timeoutMs = 8000 } = {}) {
   return { checked: urls.length, dead: [...bad] };
 }
 
-module.exports = { makePlan, check, checkSources, buildPrompt, HOOK_STYLES, CATEGORIES, LANGUAGES, SPEECH_RATE };
+module.exports = { spokenNumbers, makePlan, check, checkSources, buildPrompt, HOOK_STYLES, CATEGORIES, LANGUAGES, SPEECH_RATE };

@@ -76,6 +76,15 @@ good.scenes.forEach((sc, i) => { sc.voice = VO[i]; });
   assert(has(/rate must be more than 0/), 'rate 0 refused');
   assert(has(/formula needs at least two numbers/), 'formula without numbers refused');
   assert(has(/narration says "4"/), 'narration numbers must match the screen');
+  // the server's real mistake: the voice said "sirf paanch" (5 chai) while the calculator gives 4
+  const five = JSON.parse(JSON.stringify(good));
+  five.scenes[1].narration = 'Aaj sau rupaye mein das chai aati hai, baarah saal baad sirf paanch.';
+  const f5 = script.check(five, { format: 'short', language: 'Hinglish', category: 'money', duration_s: 30 });
+  assert(f5.errors.some((e) => /voice says 5 \(as a word\)/.test(e)), 'a number said as a word that the screen does not show is refused ("sirf paanch" vs 4)');
+  const four = JSON.parse(JSON.stringify(good));
+  four.scenes[1].narration = 'Aaj sau rupaye mein {a} chai aati hai, baarah saal baad sirf {b}.';
+  const f4 = script.check(four, { format: 'short', language: 'Hinglish', category: 'money', duration_s: 30 });
+  assert(!f4.errors.some((e) => /voice says/.test(e)) && /sirf 4/.test(f4.plan ? f4.plan.scenes[1].narration : JSON.stringify(f4)), 'with the calc reference the narration gets the real number (sirf 4)');
   console.log('MOTION SCRIPT OK');
   process.exit(0);
 })().catch((e) => { console.error('FAIL', e); process.exit(1); });
