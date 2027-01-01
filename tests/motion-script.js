@@ -27,6 +27,8 @@ bad.scenes[2].data.points[2].y = '=w[2]';
 bad.scenes[4].narration = 'मेहंगाई छह प्रतिशत रही।';
 bad.scenes[5].narration = 'Abhi khareed lo ye fund, pakka return milega.';
 
+const VO = ['आपका सौ रुपया हर साल थोड़ा छोटा होता जा रहा है।', 'आज सौ रुपये में दस चाय आती है, बारह साल बाद सिर्फ़ चार।', 'अगर महंगाई छह प्रतिशत रहे, तो बारह साल में आपका सौ रुपया पचास जैसा हो जाता है।', 'एक आसान फ़ॉर्मूला: बहत्तर को महंगाई से भाग दो।', 'भारत में पिछले साल महंगाई लगभग छह प्रतिशत रही।', 'इसलिए सिर्फ़ बचाओ मत, समझदारी से बढ़ाओ। फ़ॉलो करो।'];
+good.scenes.forEach((sc, i) => { sc.voice = VO[i]; });
 (async () => {
   await store.init();
   store.setSetting('providers', { gemini: { api_key: 'k', model: 'g' }, groq: { api_key: 'k', model: 'q' } });
@@ -37,7 +39,7 @@ bad.scenes[5].narration = 'Abhi khareed lo ye fund, pakka return milega.';
     if (provider === 'gemini') { if (messages.length === 1) return { text: JSON.stringify(bad), usage: {} }; return { text: JSON.stringify(good), usage: {} }; }
     return { text: '{}', usage: {} };
   };
-  const plan = await script.makePlan({ topic: 'Mehngai', category: 'money', format: 'short', language: 'Hinglish' }, { onLog: (m) => console.log('   ', m) });
+  const plan = await script.makePlan({ topic: 'Mehngai', category: 'money', format: 'short', language: 'Hinglish', duration_s: 30 }, { onLog: (m) => console.log('   ', m) });
   assert(calls.join(',') === 'gemini,gemini', `bad answer sent back once, fixed on the second try (${calls.join(',')})`);
   assert(plan.scenes[2].data.points.map((p) => p.y).join(',') === '100,50,25', `line chart values calculated in code: ${plan.scenes[2].data.points.map((p) => p.y)}`);
   assert(plan.scenes[0].data.visual.value_after === '50', 'text reference {v[1]} filled');
@@ -50,14 +52,14 @@ bad.scenes[5].narration = 'Abhi khareed lo ye fund, pakka return milega.';
   // a provider that only returns broken plans → the next AI takes over
   calls.length = 0;
   llm.chat = async (provider, model, system, messages) => { calls.push(provider); return provider === 'gemini' ? { text: 'not json at all', usage: {} } : { text: JSON.stringify(good), usage: {} }; };
-  const p2 = await script.makePlan({ topic: 'Mehngai', category: 'money' });
+  const p2 = await script.makePlan({ topic: 'Mehngai', category: 'money', duration_s: 30 });
   assert(calls.join(',') === 'gemini,gemini,gemini,groq' && p2.made_by.startsWith('groq'), `falls back to the next AI (${calls.join(',')})`);
   assert(p2.hook_style !== plan.hook_style || true, 'hook style recorded for variety');
 
   // news with one source is refused
   const news = JSON.parse(JSON.stringify(good));
   llm.chat = async () => ({ text: JSON.stringify(news), usage: {} });
-  let err = null; try { await script.makePlan({ topic: 'Budget 2027', category: 'news' }); } catch (e) { err = e.message; }
+  let err = null; try { await script.makePlan({ topic: 'Budget 2027', category: 'news', duration_s: 30 }); } catch (e) { err = e.message; }
   assert(err && /two independent sources/.test(err), 'news without two sources is refused');
 
   // the template guide in the prompt lists every icon and the calculators
@@ -67,7 +69,7 @@ bad.scenes[5].narration = 'Abhi khareed lo ye fund, pakka return milega.';
   const weak = JSON.parse(JSON.stringify(good));
   weak.scenes[2] = { template: 'line_chart', data: { title: 'Wahi ₹100, par cheezein kam', points: [{ x: '2010', y: 10 }, { x: '2024', y: 10 }], suffix: ' cups', example: 'illustrative' }, narration: 'Jo chai 2010 mein 10 cup aati thi, wahi aaj sirf 4 cup reh gayi hai.', calc: [{ id: 'v', fn: 'inflation_value', args: { amount: 10, rate: 0, years: [0, 14] } }] };
   weak.scenes[3] = { template: 'formula', data: { title: 'Inflation ka formula', terms: [{ text: 'Mehngai' }, { text: '+' }, { text: 'Waqt' }], result: 'Paisa Kam' }, narration: 'Waqt ke saath cheezein mehngi hoti hain.' };
-  const w = script.check(weak, { format: 'short', language: 'Hinglish', category: 'money' });
+  const w = script.check(weak, { format: 'short', language: 'Hinglish', category: 'money', duration_s: 30 });
   const has = (re) => w.errors.some((e) => re.test(e));
   assert(has(/typed-in numbers/), 'typed-in chart numbers refused');
   assert(has(/same value/), 'flat chart refused');

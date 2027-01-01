@@ -48,7 +48,7 @@ ICONS: ${schema.ICON_NAMES.join(', ')}.`;
 function buildPrompt(o, style, recent) {
   const lang = o.language;
   const langRule = lang === 'Hinglish'
-    ? 'Hinglish = Hindi written in English (Roman) letters, the way people type on WhatsApp ("Aapka ₹100 chhota ho raha hai"). Never use Devanagari. English words are fine where Indians use them (inflation, EMI, loan).'
+    ? 'Hinglish = Hindi written in English (Roman) letters, the way people type on WhatsApp ("Aapka ₹100 chhota ho raha hai"). Never use Devanagari in title, narration or on-screen text. English words are fine where Indians use them (inflation, EMI, loan). For the voice, every scene ALSO has "voice": the same narration written in Devanagari (English words too: इन्फ्लेशन, ईएमआई), so the Hindi voice pronounces it right.'
     : lang === 'Hindi' ? 'Hindi in Devanagari script for narration and on-screen text. English words only where Indians commonly use them.'
       : 'Simple English for an Indian audience.';
   const fmt = o.format === 'short'
@@ -89,7 +89,7 @@ Note how: every figure comes from calc; the voice says numbers in words or the s
 
 Reply with JSON only:
 {"title": "video title in ${lang}",
- "scenes": [{"template": "hook", "data": {…}, "narration": "what the voice says in this scene (${lang})", "calc": [], "sources": [{"url": "", "what": ""}]}],
+ "scenes": [{"template": "hook", "data": {…}, "narration": "what the voice says in this scene (${lang})",${lang === 'Hinglish' ? ' "voice": "the same narration in Devanagari",' : ''} "calc": [], "sources": [{"url": "", "what": ""}]}],
  "youtube": {"title": "max 90 characters, ${lang}", "description": "2-4 short paragraphs in ${lang}, then the sources as a list", "tags": ["8-15 tags"], "hashtags": ["#3-5"]}}`;
 }
 
@@ -129,6 +129,14 @@ function check(raw, o) {
     const all = [nar, ...textsOf(scene.data)].join(' ');
     if (o.language === 'Hinglish' && DEVANAGARI.test(all)) errors.push(`${where}: Hinglish must be written in English letters, found Devanagari`);
     if (o.language === 'Hindi' && nar && !DEVANAGARI.test(nar)) errors.push(`${where}.narration: Hindi must be in Devanagari`);
+    // the text the voice reads: Hinglish narration written in Devanagari (so a Hindi voice says it right)
+    let voice = nar;
+    if (o.language === 'Hinglish') {
+      voice = String(s0.voice || '').trim();
+      if (!voice) errors.push(`${where}.voice: missing (the narration in Devanagari, for the voice)`);
+      else if (!DEVANAGARI.test(voice)) errors.push(`${where}.voice: must be written in Devanagari`);
+      else { const r = words(voice) / Math.max(1, nw); if (r < 0.6 || r > 1.6) errors.push(`${where}.voice: must say the same as the narration (${words(voice)} words vs ${nw})`); }
+    }
     // on-screen text must not repeat the narration
     const nn = norm(nar);
     for (const tx of textsOf(scene.data)) { const tn = norm(tx); if (tn.split(' ').length >= 5 && (nn === tn || (nn.length > 20 && tn.includes(nn)))) errors.push(`${where}: on-screen text repeats the narration word for word ("${tx.slice(0, 50)}"); shorten it to the key words`); }
@@ -162,7 +170,7 @@ function check(raw, o) {
     if (factual && !srcs.length && !isExample && !calcOnly && !['hook', 'closing'].includes(scene.template)) warnings.push(`${where}: shows figures or dates without a source URL; add a source or mark it as an example`);
     if (scene.template === 'fact_card' && !srcs.length && !isExample) warnings.push(`${where}: fact card without a source URL`);
     if (Array.isArray(scene.calc) && scene.calc.length && !isExample && o.category === 'money') warnings.push(`${where}: calculated figures, check the assumptions are labelled (example: true)`);
-    scenes.push({ ...scene, sources: srcs, flags: [] });
+    scenes.push({ ...scene, voice, sources: srcs, flags: [] });
   });
   if (scenes.length) {
     const s1 = scenes[0];
@@ -172,6 +180,9 @@ function check(raw, o) {
     if (new Set(scenes.map((s) => s.template)).size < Math.min(4, scenes.length - 1)) errors.push('use at least 4 different templates');
     const secs = scenes.reduce((t, s) => t + words(s.narration) / SPEECH_RATE[o.language] + 0.5, 0);
     if (o.format === 'short' && secs > 58) errors.push(`the narration is about ${Math.round(secs)} s; a Short must stay under 58 s (cut words)`);
+    const want = o.duration_s || (o.format === 'short' ? 40 : 480);
+    if (secs < want * 0.7) errors.push(`the narration is only about ${Math.round(secs)} s, the video should be about ${want} s: add scenes or words (about ${Math.round(want * SPEECH_RATE[o.language])} words in total)`);
+    if (o.format !== 'short' && secs > want * 1.4) errors.push(`the narration is about ${Math.round(secs)} s, much longer than the ${want} s asked: cut it down`);
     if (o.category === 'news') {
       const doms = new Set(scenes.flatMap((s) => s.sources.map((x) => domainOf(host(x.url)))).filter(Boolean));
       if (doms.size < 2) errors.push(`news needs at least two independent sources (different websites); found ${doms.size}`);

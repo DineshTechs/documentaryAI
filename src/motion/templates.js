@@ -412,6 +412,48 @@ function closing(c, d, t, D, th) {
 }
 
 const TEMPLATES = { hook, quantity, line_chart, bar_compare, formula, timeline, fact_card, list, before_after, closing };
+// Sound cues of a scene, on the same clock as its animation: a whoosh as the scene wipes in, a pop when something
+// appears, a drop when something falls or shrinks. [{t (s from scene start), kind, f?, g?}]
+function cues(scene, first = false) {
+  const d = scene.data || {}, D = scene.duration || 5, out = [];
+  if (!first) out.push({ t: 0, kind: 'whoosh', g: 0.6 });
+  const pops = (ts, f0 = 500, df = 60, g = 0.3) => ts.forEach((t, i) => out.push({ t, kind: 'pop', f: f0 + i * df, g }));
+  switch (scene.template) {
+    case 'hook': {
+      pops([0.15], 520);
+      if (d.visual && d.visual.value_after) out.push({ t: D * 0.35, kind: 'drop', g: 0.3 });
+      if (d.bottom) pops([Math.min(D * 0.6, 2.7)], 700, 0, 0.22);
+      break;
+    }
+    case 'quantity': {
+      const F = Math.max(1.8, D * 0.45), from = Math.min(20, Math.round(+d.from || 0)), to = Math.min(20, Math.round(+d.to || 0));
+      pops(Array.from({ length: from }, (_, i) => 0.6 + i * Math.min(0.17, (F - 1) / Math.max(1, from))), 420, 45, 0.26);
+      const gapOut = Math.min(0.26, Math.max(0.08, (D - F - 2.2) / Math.max(1, from - to)));
+      for (let i = to; i < from; i++) out.push({ t: F + 0.6 + (from - 1 - i) * gapOut, kind: 'drop', g: 0.2 });
+      for (let i = from; i < to; i++) out.push({ t: F + 0.5 + (i - from) * Math.min(0.2, (D - F - 1.5) / Math.max(1, to - from)), kind: 'pop', f: 600 + (i - from) * 40, g: 0.26 });
+      break;
+    }
+    case 'line_chart': {
+      const n = (d.points || []).length, drawEnd = Math.max(1.6, D * 0.7);
+      pops(Array.from({ length: n }, (_, i) => 1.2 + (n > 1 ? (i / (n - 1)) * (drawEnd - 1.2) : 0)), 500, 50);
+      break;
+    }
+    case 'bar_compare': pops(stagger((d.bars || []).length, D, { start: 0.8, end: 0.55 }), 480, 80); break;
+    case 'formula': {
+      const times = stagger((d.terms || []).length, D, { start: 0.9, end: 0.4 });
+      pops(times, 500, 100, 0.35);
+      out.push({ t: Math.min(times[times.length - 1] + 1, D * 0.6), kind: 'pop', f: 900, g: 0.35 });
+      break;
+    }
+    case 'timeline': pops(stagger((d.events || []).length, D, { start: 0.8, end: 0.7 }), 520, 50); break;
+    case 'fact_card': pops([0.8], 600, 0, 0.35); break;
+    case 'list': pops(stagger((d.items || []).length, D, { start: 0.9, end: 0.75 }), 520, 60); break;
+    case 'before_after': pops([0.7], 520); out.push({ t: Math.max(1.8, D * 0.4), kind: 'whoosh', g: 0.35 }); pops([Math.max(1.8, D * 0.4) + 0.1], 760); break;
+    case 'closing': pops([0.3], 500); if (d.cta) pops([1.9], 800, 0, 0.35); break;
+    default: break;
+  }
+  return out.filter((c) => c.t >= 0 && c.t < D);
+}
 // a frame of a scene; the first 0.5 s wipes in over the previous scene's last frame (circle wipe)
 function drawScene(c, scene, t, th, prev) {
   const fn = TEMPLATES[scene.template];
@@ -422,4 +464,4 @@ function drawScene(c, scene, t, th, prev) {
   else fn(c, scene.data, t, scene.duration, th);
   c.restore();
 }
-module.exports = { TEMPLATES, drawScene, NAMES: Object.keys(TEMPLATES) };
+module.exports = { TEMPLATES, drawScene, cues, NAMES: Object.keys(TEMPLATES) };
