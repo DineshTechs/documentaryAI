@@ -74,7 +74,7 @@ HOW TO WRITE IT
 - The narration of all scenes together must read as ONE flowing talk (it is voiced in one take): each scene continues from the last, with linking words ("ab", "lekin", "isliye", "aur socho").
 - The last scene uses closing (takeaway + a call to action).
 - Use at least 4 different templates. ${recent.length ? `Recent videos used these template orders, so use a clearly different order: ${recent.map((r) => r.templates.join('>')).join(' | ')}.` : ''}
-- NUMBERS FROM ARITHMETIC ARE CALCULATED BY THE APP, NOT BY YOU. Put the inputs in the scene's "calc" and refer to results: in a number field write "=v" or "=v[1]" (or "=e.emi"), in text write "{v[1]}" or "{v[1]|lakh}". Calculators: ${calc.HELP}. Example: "calc": [{"id":"v","fn":"inflation_value","args":{"amount":100,"rate":6,"years":[0,12,24]}}] and points [{"x":"Aaj","y":"=v[0]"},{"x":"12 saal","y":"=v[1]"},{"x":"24 saal","y":"=v[2]"}].
+- NUMBERS FROM ARITHMETIC ARE CALCULATED BY THE APP, NOT BY YOU. Put the inputs in the scene's "calc" and refer to results: in a number field write "=v" or "=v[1]" (or "=e.emi"), in text write "{v[1]}" or "{v[1]|lakh}". The SAME goes for the narration and voice: when the voice says a calculated number, write the reference ("sirf {b} chai", "सिर्फ़ {b} चाय"), never your own guess of the result. Calculators: ${calc.HELP}. Example: "calc": [{"id":"v","fn":"inflation_value","args":{"amount":100,"rate":6,"years":[0,12,24]}}] and points [{"x":"Aaj","y":"=v[0]"},{"x":"12 saal","y":"=v[1]"},{"x":"24 saal","y":"=v[2]"}].
 - SOURCES: every scene that states a real-world fact, date or statistic lists "sources": [{"url": "https://…", "what": "what it supports"}], real pages you are confident exist (official sites, RBI, government, reputed news, Wikipedia). Example/assumed figures need no source but the scene must set example on screen.
 
 ${templateGuide()}
@@ -82,7 +82,7 @@ ${templateGuide()}
 A GOOD EXAMPLE (the channel's reference Short; copy its quality, not its topic):
 {"scenes":[
  {"template":"hook","data":{"headline":"Aapka ₹100 chhota ho raha hai.","highlight":[1],"bottom":"Bina kharch kiye.","visual":{"type":"note","value":"100","value_after":"{v[1]}"},"bg":"y"},"narration":"Aapka sau ka note chhota ho raha hai. Bina kharch kiye.","calc":[{"id":"v","fn":"inflation_value","args":{"amount":100,"rate":6,"years":[0,12]}}]},
- {"template":"quantity","data":{"chip_before":"AAJ","chip_after":"12 SAAL BAAD","icon":"chai","from":"=a","to":"=b","unit":"chai","left_label":"₹100 =","example":"chai ₹10, mehngai 6%","bg":"paper"},"narration":"Aaj sau rupaye mein das chai. Baarah saal baad? Sirf paanch. Note wahi, chai aadhi.","calc":[{"id":"p","fn":"future_price","args":{"price":10,"rate":6,"years":[12]}},{"id":"a","fn":"how_many","args":{"budget":100,"price":10}},{"id":"b","fn":"how_many","args":{"budget":100,"price":"=p[0]"}}]},
+ {"template":"quantity","data":{"chip_before":"AAJ","chip_after":"12 SAAL BAAD","icon":"chai","from":"=a","to":"=b","unit":"chai","left_label":"₹100 =","example":"chai ₹10, mehngai 6%","bg":"paper"},"narration":"Aaj sau rupaye mein {a} chai. Baarah saal baad? Sirf {b}. Note wahi, chai aadhi.","voice":"आज सौ रुपये में {a} चाय। बारह साल बाद? सिर्फ़ {b}। नोट वही, चाय आधी।","calc":[{"id":"p","fn":"future_price","args":{"price":10,"rate":6,"years":[12]}},{"id":"a","fn":"how_many","args":{"budget":100,"price":10}},{"id":"b","fn":"how_many","args":{"budget":100,"price":"=p[0]"}}]},
  {"template":"line_chart","data":{"title":"₹100 ki asli taakat","subtitle":"agar mehngai 6% saalana ho","points":[{"x":"Aaj","y":"=v[0]"},{"x":"12 saal","y":"=v[1]"},{"x":"24 saal","y":"=v[2]"}],"prefix":"₹","character":true,"example":true,"bg":"night"},"narration":"Chhe pratishat mehngai par baarah saal mein ye pachaas jaisa, aur chaubees saal mein pachchees jaisa reh jaata hai.","calc":[{"id":"v","fn":"inflation_value","args":{"amount":100,"rate":6,"years":[0,12,24]}}]},
  {"template":"formula","data":{"title":"Yaad rakhne ka aasan formula","terms":[{"text":"72"},{"text":"÷"},{"text":"6","sub":"mehngai %"}],"result":"{y} saal","result_sub":"mein paisa aadha","bg":"red"},"narration":"Aasan formula: bahattar ko mehngai se bhaag do. Utne saal mein paisa aadha.","calc":[{"id":"y","fn":"rule_of_72","args":{"rate":6}}]},
  {"template":"closing","data":{"takeaway":"Sirf bachao mat. Mehngai se tez badhao.","cta":"Follow karo","bg":"y"},"narration":"Isliye sirf bachao mat. Samjho, aur mehngai se tez badhao."}]}
@@ -133,7 +133,7 @@ function check(raw, o) {
     // the text the voice reads: Hinglish narration written in Devanagari (so a Hindi voice says it right)
     let voice = nar;
     if (o.language === 'Hinglish') {
-      voice = String(s0.voice || '').trim();
+      voice = String(scene.voice || '').trim();
       if (!voice) errors.push(`${where}.voice: missing (the narration in Devanagari, for the voice)`);
       else if (!DEVANAGARI.test(voice)) errors.push(`${where}.voice: must be written in Devanagari`);
       else { const r = words(voice) / Math.max(1, nw); if (r < 0.6 || r > 1.6) errors.push(`${where}.voice: must say the same as the narration (${words(voice)} words vs ${nw})`); }

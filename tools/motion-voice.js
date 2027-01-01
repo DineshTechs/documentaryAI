@@ -30,6 +30,7 @@ const store = require('../src/store');
     fs.writeFileSync(path.join(outDir, 'plan-timed.json'), JSON.stringify(plan, null, 2));
     console.log(`\nVoice: ${tv.toFixed(0)} s · soundtrack: ${((Date.now() - t1) / 1000).toFixed(1)} s`);
     plan.scenes.forEach((s, i) => console.log(`${String(i + 1).padStart(2)}. ${s.template.padEnd(12)} voice ${s.voice_s.toFixed(2)} s → scene ${s.duration.toFixed(2)} s   ${String(s.voice || s.narration).slice(0, 70)}`));
+    console.log(`\nVoice takes: ${plan.voice_takes.takes} recording(s); scenes cut from them: ${plan.scenes.length - plan.voice_takes.single}; voiced one by one: ${plan.voice_takes.single}`);
     console.log(`\nTotal: ${snd.seconds.toFixed(1)} s · loudness ${snd.lufs} LUFS (target -14) · true peak ${snd.true_peak} dBTP (must be below -1) · ${snd.cues} sound cues`);
     if (events.length) console.log(`Voice log:\n  - ${events.slice(-6).join('\n  - ')}`);
     console.log(`\nListen: ${path.join(outDir, 'voice-test.m4a')}\nSubtitles: ${path.join(outDir, 'voice-test.srt')}`);

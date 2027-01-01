@@ -88,6 +88,6 @@ function apply(scene) {
     if (x && typeof x === 'object') return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, fill(v)]));
     return x;
   };
-  return { scene: { ...scene, data: fill(scene.data || {}), narration: fill(scene.narration || '') }, errors, vals };
+  return { scene: { ...scene, data: fill(scene.data || {}), narration: fill(scene.narration || ''), ...(scene.voice != null ? { voice: fill(scene.voice) } : {}) }, errors, vals };
 }
 module.exports = { FNS, NAMES, HELP, run, apply, lookup };
