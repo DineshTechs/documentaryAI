@@ -92,7 +92,8 @@ function hook(c, d, t, D, th) {
 // {title?, chip_before?, chip_after?, icon, from, to, unit, left_label, footnote?, example?}
 function quantity(c, d, t, D, th) {
   const L = layoutOf(c), col = colors(c, d, th);
-  const F = Math.max(1.8, D * 0.45); // when the count changes
+  const quick = D < 4; // a short scene: the same story, faster, so the change is still seen before the cut
+  const F = quick ? D * 0.4 : Math.max(1.8, D * 0.45); // when the count changes
   const from = Math.max(0, Math.min(20, Math.round(+d.from || 0))), to = Math.max(0, Math.min(20, Math.round(+d.to || 0)));
   const n = Math.max(from, to);
   let y = L.y0 + 30 * L.u;
@@ -111,9 +112,9 @@ function quantity(c, d, t, D, th) {
   let shown = 0;
   for (let i = 0; i < n; i++) {
     const x = L.x0 + cw * (i % cols + 0.5), yy = y + chh * (Math.floor(i / cols) + 0.5);
-    const enters = i < from ? 0.6 + i * Math.min(0.17, (F - 1) / Math.max(1, from)) : F + 0.5 + (i - from) * Math.min(0.2, (D - F - 1.5) / Math.max(1, to - from));
-    const gapOut = Math.min(0.26, Math.max(0.08, (D - F - 2.2) / Math.max(1, from - to)));
-    const leaves = i >= to && i < from ? F + 0.6 + (from - 1 - i) * gapOut : Infinity;
+    const enters = i < from ? (quick ? 0.25 : 0.6) + i * Math.min(0.17, Math.max(0.02, (F - (quick ? 0.5 : 1)) / Math.max(1, from))) : F + (quick ? 0.2 : 0.5) + (i - from) * Math.min(0.2, (D - F - 1.5) / Math.max(1, to - from));
+    const gapOut = quick ? Math.min(0.12, Math.max(0.02, (D - F - 0.9) / Math.max(1, from - to))) : Math.min(0.26, Math.max(0.08, (D - F - 2.2) / Math.max(1, from - to)));
+    const leaves = i >= to && i < from ? F + (quick ? 0.2 : 0.6) + (from - 1 - i) * gapOut : Infinity;
     if (leaves !== Infinity && t > leaves) {
       const dt = t - leaves;
       c.setLineDash([12, 12]); rr(c, x - size * 0.32, yy - size * 0.47, size * 0.64, size * 0.94, 14, null, col.dark ? th.grid : '#C9BD9E', 5); c.setLineDash([]);

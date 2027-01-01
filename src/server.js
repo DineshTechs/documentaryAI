@@ -679,11 +679,12 @@ function listen(port = config.PORT, host = config.HOST) {
   require('./renderer/fonts').downloadFonts(config.FONTS_DIR, (m) => console.log(m)).catch(() => {});
   telegram.start();
   autopilot.start();
+  require('./motion/jobs').start();
   // Keep-alive: shared hosting (cPanel/Passenger) stops apps that get no web requests. While films are being
   // made or uploaded, the app visits itself once a minute so long renders are not cut off.
   setInterval(() => {
     // not all day: only while something is actually being made or uploaded, or an Autopilot film is due soon
-    const busy = store.projects().some((p) => agent.isRunning(p.id)) || store.allMeta().some((m) => m.upload_status && !/^(done|error)/.test(m.upload_status)) || autopilot.dueSoon(30);
+    const busy = store.projects().some((p) => agent.isRunning(p.id)) || store.allMeta().some((m) => m.upload_status && !/^(done|error)/.test(m.upload_status)) || autopilot.dueSoon(30) || require('./motion/jobs').busy();
     if (busy) fetch(`${youtube.publicUrl()}/api/health?keepalive=1`, { signal: AbortSignal.timeout(20000) }).catch(() => {});
   }, 60000).unref();
   }
