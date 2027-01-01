@@ -7,7 +7,7 @@
 //   labelled "Example" on screen; money videos explain concepts only (no buy/sell advice, no promised returns);
 //   news needs at least two independent sources
 // - variety between films: a different hook style, template order and theme each time
-// On a failed check the same AI gets the errors and one more try; then the next AI in the priority list.
+// On a failed check the same AI gets the errors and two more tries; then the next AI in the priority list.
 const llm = require('../llm');
 const store = require('../store');
 const schema = require('./schema');
@@ -78,6 +78,15 @@ HOW TO WRITE IT
 
 ${templateGuide()}
 
+A GOOD EXAMPLE (the channel's reference Short; copy its quality, not its topic):
+{"scenes":[
+ {"template":"hook","data":{"headline":"Aapka ₹100 chhota ho raha hai.","highlight":[1],"bottom":"Bina kharch kiye.","visual":{"type":"note","value":"100","value_after":"{v[1]}"},"bg":"y"},"narration":"Aapka sau ka note chhota ho raha hai. Bina kharch kiye.","calc":[{"id":"v","fn":"inflation_value","args":{"amount":100,"rate":6,"years":[0,12]}}]},
+ {"template":"quantity","data":{"chip_before":"AAJ","chip_after":"12 SAAL BAAD","icon":"chai","from":"=a","to":"=b","unit":"chai","left_label":"₹100 =","example":"chai ₹10, mehngai 6%","bg":"paper"},"narration":"Aaj sau rupaye mein das chai. Baarah saal baad? Sirf paanch. Note wahi, chai aadhi.","calc":[{"id":"p","fn":"future_price","args":{"price":10,"rate":6,"years":[12]}},{"id":"a","fn":"how_many","args":{"budget":100,"price":10}},{"id":"b","fn":"how_many","args":{"budget":100,"price":"=p[0]"}}]},
+ {"template":"line_chart","data":{"title":"₹100 ki asli taakat","subtitle":"agar mehngai 6% saalana ho","points":[{"x":"Aaj","y":"=v[0]"},{"x":"12 saal","y":"=v[1]"},{"x":"24 saal","y":"=v[2]"}],"prefix":"₹","character":true,"example":true,"bg":"night"},"narration":"Chhe pratishat mehngai par baarah saal mein ye pachaas jaisa, aur chaubees saal mein pachchees jaisa reh jaata hai.","calc":[{"id":"v","fn":"inflation_value","args":{"amount":100,"rate":6,"years":[0,12,24]}}]},
+ {"template":"formula","data":{"title":"Yaad rakhne ka aasan formula","terms":[{"text":"72"},{"text":"÷"},{"text":"6","sub":"mehngai %"}],"result":"{y} saal","result_sub":"mein paisa aadha","bg":"red"},"narration":"Aasan formula: bahattar ko mehngai se bhaag do. Utne saal mein paisa aadha.","calc":[{"id":"y","fn":"rule_of_72","args":{"rate":6}}]},
+ {"template":"closing","data":{"takeaway":"Sirf bachao mat. Mehngai se tez badhao.","cta":"Follow karo","bg":"y"},"narration":"Isliye sirf bachao mat. Samjho, aur mehngai se tez badhao."}]}
+Note how: every figure comes from calc; the voice says numbers in words or the same figures the screen shows; the screen shows key words, not the sentence.
+
 Reply with JSON only:
 {"title": "video title in ${lang}",
  "scenes": [{"template": "hook", "data": {…}, "narration": "what the voice says in this scene (${lang})", "calc": [], "sources": [{"url": "", "what": ""}]}],
@@ -129,6 +138,25 @@ function check(raw, o) {
     const srcs = (Array.isArray(scene.sources) ? scene.sources : []).filter((x) => x && typeof x.url === 'string');
     srcs.forEach((x) => { if (!/^https?:\/\/[^\s/]+\.[^\s]+/.test(x.url)) errors.push(`${where}.sources: "${x.url}" is not a web address`); });
     const isExample = !!(scene.data && scene.data.example);
+    const raw0 = s0.data || {};
+    // the figures a chart or comparison shows must come from the app's calculator or from a source
+    const figs = [];
+    if (scene.template === 'line_chart') (raw0.points || []).forEach((p, k) => figs.push([`points[${k}].y`, p && p.y]));
+    if (scene.template === 'bar_compare') (raw0.bars || []).forEach((b, k) => figs.push([`bars[${k}].value`, b && b.value]));
+    if (scene.template === 'before_after') { figs.push(['before.value', raw0.before && raw0.before.value]); figs.push(['after.value', raw0.after && raw0.after.value]); }
+    if (scene.template === 'quantity') { figs.push(['from', raw0.from]); figs.push(['to', raw0.to]); }
+    const hard = figs.filter(([, v]) => typeof v === 'number');
+    if (hard.length && !srcs.length && (o.category === 'money' || isExample)) errors.push(`${where}: ${hard.map(([k]) => k).join(', ')} are typed-in numbers. Put the inputs in "calc" and use "=v[0]"-style references, or give a source URL for real figures`);
+    if (scene.template === 'line_chart' && Array.isArray(scene.data.points)) { const ys = scene.data.points.map((p) => +p.y); if (ys.length && ys.every((y) => y === ys[0])) errors.push(`${where}: all points have the same value (${ys[0]}); a chart must show a change`); }
+    if (scene.template === 'bar_compare' && Array.isArray(scene.data.bars)) { const vs = scene.data.bars.map((b) => +b.value); if (vs.length && vs.every((v) => v === vs[0])) errors.push(`${where}: all bars have the same value`); }
+    if (scene.template === 'formula' && Array.isArray(scene.data.terms) && scene.data.terms.filter((tm) => /\d/.test(tm.text || '')).length < 2) errors.push(`${where}: a formula needs at least two numbers as terms (e.g. 72 ÷ 6 = 12); for an idea without numbers use list or before_after`);
+    for (const cdef of Array.isArray(s0.calc) ? s0.calc : []) for (const k of ['rate', 'annual_rate']) if (cdef && cdef.args && k in cdef.args && !(+cdef.args[k] > 0)) errors.push(`${where}: calc ${cdef.id}: ${k} must be more than 0`);
+    // numbers the voice says (written as digits) must match what the screen shows
+    const shown = new Set([...textsOf(scene.data).join(' ').matchAll(/\d[\d,.]*/g)].map((m) => m[0].replace(/,/g, '').replace(/\.$/, '')));
+    JSON.stringify(scene.data).replace(/"[^"]*"/g, ' ').replace(/[\d.]+/g, (m) => { shown.add(String(+m)); shown.add(String(Math.round(+m))); return m; });
+    const said = [...nar.matchAll(/\d[\d,.]*/g)].map((m) => m[0].replace(/,/g, '').replace(/\.$/, '')).filter((x) => x.length);
+    const odd = said.filter((x) => !shown.has(x) && !shown.has(String(+x)) && !shown.has(String(Math.round(+x))));
+    if (odd.length) errors.push(`${where}: the narration says ${odd.map((x) => `"${x}"`).join(', ')} but the screen does not show it; make the narration and the on-screen figures match`);
     const factual = /\d/.test(textsOf(scene.data).join(' ').replace(/\{[^}]*\}/g, '')) || /\b(1[5-9]\d\d|20\d\d)\b/.test(nar);
     const calcOnly = Array.isArray(scene.calc) && scene.calc.length && !/\b(1[5-9]\d\d|20\d\d)\b/.test(nar + textsOf(scene.data).join(' '));
     if (factual && !srcs.length && !isExample && !calcOnly && !['hook', 'closing'].includes(scene.template)) warnings.push(`${where}: shows figures or dates without a source URL; add a source or mark it as an example`);
@@ -193,7 +221,7 @@ async function makePlan(input, { pid = null, onLog = () => {}, themeFixed = null
   const tried = [];
   for (const prov of list) {
     const messages = [{ role: 'user', text: prompt }];
-    for (let attempt = 1; attempt <= 2; attempt++) {
+    for (let attempt = 1; attempt <= 3; attempt++) {
       let res;
       try { res = await llm.chatChain([prov], system, messages, null, o.format === 'short' ? 6000 : 14000); }
       catch (e) { tried.push(`${prov.provider}: ${String(e.message).slice(0, 160)}`); onLog(`${prov.provider} failed: ${String(e.message).slice(0, 120)}`); break; }
@@ -209,7 +237,7 @@ async function makePlan(input, { pid = null, onLog = () => {}, themeFixed = null
       }
       onLog(`${prov.provider} attempt ${attempt}: ${r.errors.length} problem(s): ${r.errors.slice(0, 3).join('; ')}`);
       tried.push(`${prov.provider} try ${attempt}: ${r.errors.slice(0, 4).join('; ')}`);
-      if (attempt === 1) {
+      if (attempt < 3) {
         messages.push({ role: 'assistant', text: String(res.text || '').slice(0, 12000) });
         messages.push({ role: 'user', text: `Your JSON has these problems. Fix ALL of them and reply with the complete corrected JSON only:\n- ${r.errors.slice(0, 25).join('\n- ')}` });
       }

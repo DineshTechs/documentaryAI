@@ -51,7 +51,7 @@ bad.scenes[5].narration = 'Abhi khareed lo ye fund, pakka return milega.';
   calls.length = 0;
   llm.chat = async (provider, model, system, messages) => { calls.push(provider); return provider === 'gemini' ? { text: 'not json at all', usage: {} } : { text: JSON.stringify(good), usage: {} }; };
   const p2 = await script.makePlan({ topic: 'Mehngai', category: 'money' });
-  assert(calls.join(',') === 'gemini,gemini,groq' && p2.made_by.startsWith('groq'), `falls back to the next AI (${calls.join(',')})`);
+  assert(calls.join(',') === 'gemini,gemini,gemini,groq' && p2.made_by.startsWith('groq'), `falls back to the next AI (${calls.join(',')})`);
   assert(p2.hook_style !== plan.hook_style || true, 'hook style recorded for variety');
 
   // news with one source is refused
@@ -63,6 +63,17 @@ bad.scenes[5].narration = 'Abhi khareed lo ye fund, pakka return milega.';
   // the template guide in the prompt lists every icon and the calculators
   const pr = script.buildPrompt({ topic: 't', category: 'money', language: 'Hinglish', format: 'short' }, 'question', []);
   assert(/inflation_value/.test(pr) && /chai/.test(pr) && /Roman/.test(pr), 'prompt has calculators, icons and the Hinglish rule');
+  // the weak plan the server's AI made on the first real run must now be refused, with clear reasons
+  const weak = JSON.parse(JSON.stringify(good));
+  weak.scenes[2] = { template: 'line_chart', data: { title: 'Wahi ₹100, par cheezein kam', points: [{ x: '2010', y: 10 }, { x: '2024', y: 10 }], suffix: ' cups', example: 'illustrative' }, narration: 'Jo chai 2010 mein 10 cup aati thi, wahi aaj sirf 4 cup reh gayi hai.', calc: [{ id: 'v', fn: 'inflation_value', args: { amount: 10, rate: 0, years: [0, 14] } }] };
+  weak.scenes[3] = { template: 'formula', data: { title: 'Inflation ka formula', terms: [{ text: 'Mehngai' }, { text: '+' }, { text: 'Waqt' }], result: 'Paisa Kam' }, narration: 'Waqt ke saath cheezein mehngi hoti hain.' };
+  const w = script.check(weak, { format: 'short', language: 'Hinglish', category: 'money' });
+  const has = (re) => w.errors.some((e) => re.test(e));
+  assert(has(/typed-in numbers/), 'typed-in chart numbers refused');
+  assert(has(/same value/), 'flat chart refused');
+  assert(has(/rate must be more than 0/), 'rate 0 refused');
+  assert(has(/formula needs at least two numbers/), 'formula without numbers refused');
+  assert(has(/narration says "4"/), 'narration numbers must match the screen');
   console.log('MOTION SCRIPT OK');
   process.exit(0);
 })().catch((e) => { console.error('FAIL', e); process.exit(1); });
