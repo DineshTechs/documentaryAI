@@ -48,7 +48,7 @@ ICONS: ${schema.ICON_NAMES.join(', ')}.`;
 function buildPrompt(o, style, recent) {
   const lang = o.language;
   const langRule = lang === 'Hinglish'
-    ? 'Hinglish = Hindi written in English (Roman) letters, the way people type on WhatsApp ("Aapka ₹100 chhota ho raha hai"). Never use Devanagari in title, narration or on-screen text. English words are fine where Indians use them (inflation, EMI, loan). For the voice, every scene ALSO has "voice": the same narration written in Devanagari (English words too: इन्फ्लेशन, ईएमआई), so the Hindi voice pronounces it right.'
+    ? 'Hinglish = Hindi written in English (Roman) letters, the way people type on WhatsApp ("Aapka ₹100 chhota ho raha hai"). Never use Devanagari in title, narration or on-screen text. English words are fine where Indians use them (inflation, EMI, loan). For the voice, every scene ALSO has "voice": the same narration written in Devanagari (English words too: इन्फ्लेशन, ईएमआई), so the Hindi voice pronounces it right. Write it the way a friendly YouTuber actually talks: short spoken sentences, commas where you would pause, everyday words (not bookish Hindi), numbers as people say them (सौ रुपये, बारह साल).'
     : lang === 'Hindi' ? 'Hindi in Devanagari script for narration and on-screen text. English words only where Indians commonly use them.'
       : 'Simple English for an Indian audience.';
   const fmt = o.format === 'short'
@@ -71,6 +71,7 @@ ${cat}
 HOW TO WRITE IT
 - Scene 1 is the hook and must grab the viewer in the first 2 seconds: ${HOOK_STYLES[style]}. Scene 1 uses the hook, fact_card or quantity template and its narration is at most 16 words.
 - One idea per scene. The on-screen text is short and SUPPORTS the narration: never the same sentence word for word.
+- The narration of all scenes together must read as ONE flowing talk (it is voiced in one take): each scene continues from the last, with linking words ("ab", "lekin", "isliye", "aur socho").
 - The last scene uses closing (takeaway + a call to action).
 - Use at least 4 different templates. ${recent.length ? `Recent videos used these template orders, so use a clearly different order: ${recent.map((r) => r.templates.join('>')).join(' | ')}.` : ''}
 - NUMBERS FROM ARITHMETIC ARE CALCULATED BY THE APP, NOT BY YOU. Put the inputs in the scene's "calc" and refer to results: in a number field write "=v" or "=v[1]" (or "=e.emi"), in text write "{v[1]}" or "{v[1]|lakh}". Calculators: ${calc.HELP}. Example: "calc": [{"id":"v","fn":"inflation_value","args":{"amount":100,"rate":6,"years":[0,12,24]}}] and points [{"x":"Aaj","y":"=v[0]"},{"x":"12 saal","y":"=v[1]"},{"x":"24 saal","y":"=v[2]"}].

@@ -14,19 +14,102 @@ const LEAD = 0.15; // the voice starts this long after the scene starts (the hoo
 const TAIL = 0.45; // and the scene goes on this long after the voice ends (about 0.5 s with the lead)
 const MIN_SCENE = 2.5;
 
-// 1. voice every scene. plan.scenes[i].voice (Devanagari for Hinglish) is what the voice reads.
+// What the voice reads, made easy to say: ₹ and % as words, no symbols a voice would spell out
+function speakable(text) {
+  return String(text || '')
+    .replace(/₹\s?([\d,]+(?:\.\d+)?)(?:\s*(लाख|करोड़|हज़ार|हजार|lakh|crore))?/g, (m, n, u) => `${n}${u ? ` ${u}` : ''} रुपये`)
+    .replace(/([\d.]+)\s?%/g, '$1 प्रतिशत')
+    .replace(/₹/g, 'रुपये ')
+    .replace(/[“”"]/g, '')
+    .replace(/\s*[|/]\s*/g, ', ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// 1. the voice, in ONE take for several scenes at a time (so it flows like one person speaking, not a new start
+// every scene), then cut at the pauses between scenes. Uses the app's voice priority, retries and one-narrator
+// fallback (tts_generate), so AI Awaaz comes first. If a take can't be cut cleanly, those scenes are voiced one by one.
+const TAKE_CHARS = 650;
+function takesOf(plan) {
+  const takes = []; let cur = null;
+  plan.scenes.forEach((s, i) => {
+    const t = speakable(s.voice || s.narration);
+    if (!cur || cur.chars + t.length > TAKE_CHARS) { cur = { id: `t${takes.length + 1}`, scenes: [], chars: 0 }; takes.push(cur); }
+    cur.scenes.push({ i, text: t }); cur.chars += t.length;
+  });
+  // a clear sentence end between scenes makes the voice pause there
+  for (const tk of takes) tk.text = tk.scenes.map((x) => (/[।.!?]$/.test(x.text) ? x.text : `${x.text}।`)).join('\n\n');
+  return takes;
+}
+async function silences(file) {
+  const err = await ff.run(['-i', file, '-af', 'silencedetect=noise=-38dB:d=0.16', '-f', 'null', '-']);
+  const out = []; let st = null;
+  for (const line of String(err).split('\n')) {
+    const a = /silence_start: ([\d.]+)/.exec(line); if (a) st = +a[1];
+    const b = /silence_end: ([\d.]+)/.exec(line); if (b && st != null) { out.push({ start: st, end: +b[1] }); st = null; }
+  }
+  return out;
+}
+// cut a take into its scenes: for each boundary, the pause nearest to where it should be (by characters spoken)
+async function splitTake(root, tk, file) {
+  const total = await ff.duration(file);
+  const n = tk.scenes.length;
+  if (n === 1) return [{ from: 0, to: total }];
+  const sil = (await silences(file)).filter((x) => x.start > 0.3 && x.end < total - 0.3);
+  const chars = tk.scenes.map((x) => x.text.length), sum = chars.reduce((a, b) => a + b, 0);
+  const cuts = []; let acc = 0, lastEnd = 0;
+  for (let k = 0; k < n - 1; k++) {
+    acc += chars[k];
+    const want = (acc / sum) * total;
+    const cand = sil.filter((x) => x.start > lastEnd + 0.4);
+    if (!cand.length) return null;
+    const best = cand.reduce((a, b) => (Math.abs((b.start + b.end) / 2 - want) < Math.abs((a.start + a.end) / 2 - want) ? b : a));
+    if (Math.abs((best.start + best.end) / 2 - want) > Math.max(1.6, total * 0.12)) return null; // no pause where a scene should end
+    cuts.push(best); lastEnd = best.end;
+  }
+  const parts = [];
+  let from = 0;
+  for (const c of cuts) { parts.push({ from, to: Math.min(c.start + 0.08, c.end) }); from = Math.max(c.start, c.end - 0.06); }
+  parts.push({ from, to: total });
+  // each part must be about as long as its text
+  const rate = total / sum;
+  for (const [k, p] of parts.entries()) { const exp = chars[k] * rate, got = p.to - p.from; if (got < exp * 0.5 || got > exp * 1.8) return null; }
+  return parts;
+}
+
 async function voiceScenes(p, plan, r = {}) {
   const agent = require('../agent');
   const root = agent.projectRoot(p);
   const ids = plan.scenes.map((_, i) => `s${i + 1}`);
-  // the voice tool works on film.json's narration; a motion film keeps only its narration there
-  let film = {}; try { film = JSON.parse(fs.readFileSync(path.join(root, 'film.json'), 'utf8')); } catch (_) { /* new */ }
-  film.motion = true;
-  film.narration = plan.scenes.map((s, i) => ({ id: ids[i], text: s.voice || s.narration }));
-  fs.mkdirSync(root, { recursive: true });
-  fs.writeFileSync(path.join(root, 'film.json'), JSON.stringify(film, null, 1));
-  const res = await agent.executeTool({ signal: r.signal || new AbortController().signal, log() {}, cancelled: false, ...r }, p, 'tts_generate', {});
-  if (res && res.stop) throw Object.assign(new Error(String(res.content || 'The narration voice failed')), { stop: true });
+  const run = async (narration) => {
+    let film = {}; try { film = JSON.parse(fs.readFileSync(path.join(root, 'film.json'), 'utf8')); } catch (_) { /* new */ }
+    film.motion = true; film.narration = narration;
+    fs.mkdirSync(root, { recursive: true });
+    fs.writeFileSync(path.join(root, 'film.json'), JSON.stringify(film, null, 1));
+    const res = await agent.executeTool({ signal: r.signal || new AbortController().signal, log() {}, cancelled: false, ...r }, p, 'tts_generate', {});
+    if (res && res.stop) throw Object.assign(new Error(String(res.content || 'The narration voice failed')), { stop: true });
+    return res;
+  };
+  // the takes
+  const takes = takesOf(plan);
+  let res = await run(takes.map((tk) => ({ id: tk.id, text: tk.text })));
+  const single = []; // scenes voiced on their own because their take could not be cut
+  for (const tk of takes) {
+    const f = path.join(root, 'audio', `${tk.id}.mp3`);
+    const parts = fs.existsSync(f) ? await splitTake(root, tk, f).catch(() => null) : null;
+    if (!parts) { single.push(...tk.scenes); continue; }
+    for (const [k, pt] of parts.entries()) {
+      const out = path.join(root, 'audio', `${ids[tk.scenes[k].i]}.mp3`);
+      await ff.run(['-ss', pt.from.toFixed(3), '-to', pt.to.toFixed(3), '-i', f, '-af', 'afade=t=in:d=0.02', '-c:a', 'libmp3lame', '-b:a', '160k', out]);
+    }
+  }
+  if (single.length) {
+    // old cut parts of these scenes would otherwise be kept as if they were recordings of their own
+    for (const x of single) { try { fs.unlinkSync(path.join(root, 'audio', `${ids[x.i]}.mp3`)); } catch (_) { /* none */ } }
+    // film.json now lists the single scenes too, so a later run keeps their voice (same voice, cached by text)
+    res = await run([...takes.map((tk) => ({ id: tk.id, text: tk.text })), ...single.map((x) => ({ id: ids[x.i], text: x.text }))]);
+  }
+  plan.voice_takes = { takes: takes.length, cut: takes.length - new Set(single.map((x) => takes.findIndex((tk) => tk.scenes.includes(x)))).size, single: single.length };
   const missing = [];
   let t = 0;
   for (const [i, s] of plan.scenes.entries()) {
@@ -113,5 +196,5 @@ function subtitles(plan) {
   return cuesOut.map((c, i) => `${i + 1}\n${srtTime(c.start)} --> ${srtTime(Math.max(c.start + 0.3, c.end - 0.02))}\n${c.text}\n`).join('\n');
 }
 
-module.exports = { voiceScenes, soundtrack, loudness, subtitles, LEAD, TAIL };
+module.exports = { speakable, takesOf, splitTake, voiceScenes, soundtrack, loudness, subtitles, LEAD, TAIL };
 void store;
