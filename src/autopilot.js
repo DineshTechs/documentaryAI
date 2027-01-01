@@ -371,4 +371,15 @@ function start() {
   setInterval(() => tick().catch(() => {}), 60000).unref();
 }
 
-module.exports = { queue, nextPublishSlot, start, tick, runNow, status, save, settings, dueSlot, nextRun, onEvent, _uploadNow: uploadNow };
+// is an autopilot film due within `minutes` (or still being made, or are Shorts waiting)? For the keep-awake visits
+function dueSoon(minutes = 30) {
+  const s = settings();
+  if (!s.enabled) return false;
+  try {
+    const n = nextRun(s);
+    if (n && n.slot) { const [d, t] = n.slot.split(' '); const at = require('./telegram').zonedToUtc(d, t, n.tz).getTime(); if (at - Date.now() < minutes * 60000) return true; }
+  } catch (_) { /* no schedule */ }
+  if (dueSlot(s)) return true;
+  return store.projects().some((p) => p.autopilot && ((p.status !== 'done' && p.status !== 'error' && !(p.autopilot || {}).gave_up) || (p.status === 'done' && s.shorts > 0 && !p.shorts_made && !p.short_of)));
+}
+module.exports = { queue, dueSoon, nextPublishSlot, start, tick, runNow, status, save, settings, dueSlot, nextRun, onEvent, _uploadNow: uploadNow };

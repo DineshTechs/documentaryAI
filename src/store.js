@@ -255,6 +255,20 @@ function deleteProject(id) {
   } else fileSave();
 }
 
+// what is held in memory (for Settings → System)
+function memoryStats() {
+  let msgs = 0, msgChars = 0, evs = 0, evChars = 0;
+  const perFilm = [];
+  for (const [pid, list] of msgCache) {
+    let c = 0; for (const m of list) c += String(m.text || m.content || '').length + (m.tool_calls ? JSON.stringify(m.tool_calls).length : 0);
+    msgs += list.length; msgChars += c;
+    perFilm.push({ id: pid, messages: list.length, chars: c });
+  }
+  for (const list of evCache.values()) { evs += list.length; for (const e of list) evChars += String(e.text || '').length; }
+  return { backend: mode, films: db.projects.length, ideas: db.ideas.length, messages: msgs, message_chars: msgChars, events: evs, event_chars: evChars, settings_chars: JSON.stringify(db.settings).length,
+    biggest: perFilm.sort((a, b) => b.chars - a.chars).slice(0, 8) };
+}
+
 // ---------------------------------------------------------------- messages (agent memory)
 function getMessages(pid) {
   pid = Number(pid);
@@ -350,7 +364,7 @@ module.exports = {
   init, status, close, flush, save, getSetting, setSetting, reloadSettings,
   projects, getProject, addProject, updateProject, deleteProject,
   getMessages, addMessage, clearMessages,
-  addEvent, eventsAfter, onEvent, lastEventId, getEvents, clearEvents,
+  memoryStats, addEvent, eventsAfter, onEvent, lastEventId, getEvents, clearEvents,
   ideas, getIdea, addIdea, updateIdea, deleteIdea,
   getMeta, saveMeta, allMeta,
 };

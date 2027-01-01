@@ -1284,6 +1284,31 @@ const SETTINGS_SECTIONS = [
 ];
 
 // ---------- Autopilot: films on a schedule (topic → film → approvals → YouTube), its own save button
+const MB = (b) => (b >= 1073741824 ? `${(b / 1073741824).toFixed(2)} GB` : `${Math.round(b / 1048576)} MB`);
+const KIND = { final: "Finished films", pictures: "Pictures and clips", voice: "Voice audio", thumbnails: "Thumbnails", preview_copy: "720p preview copies", telegram_copy: "Telegram copies", draft: "Draft renders", render_part: "Render pieces", cache: "Render caches", temp: "Temporary files", other_video: "Other videos", other: "Other film files", orphan_folders: "Folders of deleted films", test_files: "Test files" };
+async function sysUse(box) {
+  box.innerHTML = '<div class="spin"></div>';
+  const s = await api("/api/system");
+  const m = s.memory, d = s.disk;
+  box.innerHTML = `<div class="kv">
+      <div>This app process</div><div><b>${s.process.rss_mb} MB</b> memory (${s.process.heap_mb} MB data) · running ${s.process.uptime_min} min</div>
+      <div>Held in memory</div><div>${m.films} films · ${m.messages.toLocaleString()} agent messages (${MB(m.message_chars)}) · ${m.events.toLocaleString()} log lines (${MB(m.event_chars)})</div>
+      <div>Disk (data folder)</div><div><b>${MB(d.total)}</b></div></div>
+    <table class="tbl" style="margin-top:10px"><tr><th>What</th><th>Size</th><th>Can be cleaned</th></tr>
+      ${Object.entries(d.by_kind).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<tr><td>${esc(KIND[k] || k)}</td><td>${MB(v)}</td><td>${d.cleanable.by_kind[k] ? `<label><input type="checkbox" data-ck="${k}" checked> ${MB(d.cleanable.by_kind[k])}</label>` : ""}</td></tr>`).join("")}
+    </table>
+    <p class="hint">${Object.keys(d.cleanable.by_kind).map((k) => `<b>${esc(KIND[k] || k)}</b>: ${esc(d.cleanable.what[k] || "")}`).join(" · ")}</p>
+    ${d.cleanable.bytes ? `<button id="sys-clean" class="danger">🧹 Delete the ticked files (${MB(d.cleanable.bytes)})</button>` : '<p class="hint">Nothing to clean.</p>'}
+    <h4 style="margin-top:14px">Biggest films</h4><table class="tbl">${d.films.slice(0, 8).map((f) => `<tr><td>${f.id ? `<a href="#/films/${f.id}">#${f.id}</a>` : ""} ${esc(f.title)}</td><td>${esc(f.status)}</td><td>${MB(f.bytes)}</td></tr>`).join("")}</table>
+    <h4 style="margin-top:14px">Background work</h4><ul class="hint">${s.background.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`;
+  if ($("#sys-clean")) $("#sys-clean").onclick = (e) => act(e.target, async () => {
+    const kinds = $$("[data-ck]", box).filter((c) => c.checked).map((c) => c.dataset.ck);
+    if (!kinds.length || !confirm(`Delete these files for good?\n${kinds.map((k) => KIND[k] || k).join(", ")}\n\nFinished films, pictures and voices are not touched.`)) return;
+    const r = await api("/api/system/clean", { method: "POST", body: { kinds } });
+    toast(`Deleted ${r.files} files, ${MB(r.bytes)} freed`);
+    sysUse(box);
+  });
+}
 async function autopilotPane(box) {
   let st;
   try { st = await api("/api/autopilot"); } catch (e) { box.innerHTML = `<p class="hint warn">${esc(e.message)} (restart the app after updating)</p>`; return; }
@@ -1517,6 +1542,7 @@ async function viewSettings(section = "overview") {
         <div>Data folder</div><div><code>${esc(sys.data_dir || "")}</code> <span class="hint">(film media lives here)</span></div>
         <div>Version</div><div>Documentary Studio ${esc(sys.version || "")} · Node.js ${esc(sys.node || "")} · ${sys.films || 0} films</div>
       </div>
+      <h3 style="margin-top:20px">Resource use</h3><div id="sys-use" class="box"><button class="sm" id="sys-load">Show memory and disk use</button></div>
       <h3 style="margin-top:20px">Server check</h3><p class="hint">Checks the graphics engine, ffmpeg, fonts and database, then renders a short test clip to measure how fast this server makes films.</p>
       <button class="sm" id="chk">Run server check</button><pre class="live" id="chk-out" style="display:none"></pre>
       <h3 style="margin-top:20px">Connection test</h3><p class="hint">Checks whether this server can reach AI Awaaz, the AI providers, Wikimedia, YouTube and Telegram, and if not, says why (hosting firewall, bot protection, DNS…) and whom to ask.</p>
@@ -1534,6 +1560,7 @@ async function viewSettings(section = "overview") {
     $("#savebar").style.display = ["overview", "system", "autopilot"].includes(k) ? "none" : "";
   };
   autopilotPane($("#ap-pane"));
+  if ($("#sys-load")) $("#sys-load").onclick = () => sysUse($("#sys-use"));
   show(section);
   $$(".snav a, .crow").forEach((a) => (a.onclick = (e) => {
     e.preventDefault();

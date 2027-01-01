@@ -67,6 +67,8 @@ r.post('/api/tg/login', async (req, res) => {
 });
 const autopilot = require('./autopilot');
 r.get('/api/autopilot', (req, res) => json(res, autopilot.status()));
+r.get('/api/system', (req, res) => json(res, require('./system').status()));
+r.post('/api/system/clean', async (req, res) => { const b = await jsonBody(req); json(res, require('./system').clean(Array.isArray(b.kinds) ? b.kinds : null)); });
 r.put('/api/autopilot', async (req, res) => { try { json(res, autopilot.save(await jsonBody(req))); } catch (e) { throw new HttpError(400, e.message); } });
 r.post('/api/autopilot/run', async (req, res) => { try { const p = await autopilot.runNow('manual'); json(res, { id: p.id, title: p.title }); } catch (e) { throw new HttpError(400, e.message); } });
 
@@ -680,7 +682,8 @@ function listen(port = config.PORT, host = config.HOST) {
   // Keep-alive: shared hosting (cPanel/Passenger) stops apps that get no web requests. While films are being
   // made or uploaded, the app visits itself once a minute so long renders are not cut off.
   setInterval(() => {
-    const busy = autopilot.settings().enabled || store.projects().some((p) => agent.isRunning(p.id)) || store.allMeta().some((m) => m.upload_status && !/^(done|error)/.test(m.upload_status));
+    // not all day: only while something is actually being made or uploaded, or an Autopilot film is due soon
+    const busy = store.projects().some((p) => agent.isRunning(p.id)) || store.allMeta().some((m) => m.upload_status && !/^(done|error)/.test(m.upload_status)) || autopilot.dueSoon(30);
     if (busy) fetch(`${youtube.publicUrl()}/api/health?keepalive=1`, { signal: AbortSignal.timeout(20000) }).catch(() => {});
   }, 60000).unref();
   }
