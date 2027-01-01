@@ -70,6 +70,9 @@ r.get('/api/autopilot', (req, res) => json(res, autopilot.status()));
 r.get('/api/system', (req, res) => json(res, require('./system').status()));
 r.post('/api/system/clean', async (req, res) => { const b = await jsonBody(req); json(res, require('./system').clean(Array.isArray(b.kinds) ? b.kinds : null)); });
 r.put('/api/autopilot', async (req, res) => { try { json(res, autopilot.save(await jsonBody(req))); } catch (e) { throw new HttpError(400, e.message); } });
+r.get('/api/shorts-autopilot', (req, res) => json(res, autopilot.shortsStatus()));
+r.put('/api/shorts-autopilot', async (req, res) => { try { json(res, autopilot.saveShorts(await jsonBody(req))); } catch (e) { throw new HttpError(400, e.message); } });
+r.post('/api/shorts-autopilot/run', async (req, res) => { try { const p = await autopilot.runNow('manual', 'shorts'); json(res, { id: p.id, title: p.title }); } catch (e) { throw new HttpError(400, e.message); } });
 r.post('/api/autopilot/run', async (req, res) => { try { const p = await autopilot.runNow('manual'); json(res, { id: p.id, title: p.title }); } catch (e) { throw new HttpError(400, e.message); } });
 
 r.get('/api/health', (req, res) => json(res, { ok: true, app: 'documentary-studio', logged_in: loggedIn(req), commit: COMMIT, started: STARTED, piece_kb: (loadPiece(), 0) || Math.round(httpLib.PIECE.bytes / 1024) }));
@@ -343,16 +346,8 @@ r.get('/api/projects/:id/part', (req, res, { id }) => {
 });
 // lighter 720p copy for the Preview tab when a film is too big for the hosting
 r.get('/api/projects/:id/preview-copy', (req, res, { id }) => { const p = projectOr404(id); json(res, require('./previewcopy').status(root(p), String(req.query.path || p.final_video || ''))); });
-r.post('/api/projects/:id/shorts', async (req, res, { id }) => {
-  const b = await jsonBody(req);
-  const p = store.getProject(id);
-  if (!p || !p.final_video) throw new HttpError(400, 'The film is not finished yet');
-  const n = Math.max(1, Math.min(3, parseInt(b.count || 1, 10)));
-  store.addEvent(p.id, 'system', `Making ${n} Short${n > 1 ? 's' : ''} from this film…`);
-  require('./shorts').makeShorts(p.id, n).then((made) => store.addEvent(p.id, 'system', made.length ? `Shorts ready: ${made.map((x) => `#${x.id} "${x.title}"`).join(', ')}. Open them in Films to check and upload.` : 'No Short could be made (see the log).', { notify: true }))
-    .catch((e) => store.addEvent(p.id, 'error', `Shorts failed: ${e.message}`));
-  json(res, { ok: true });
-});
+// Shorts are their own films now (Motion Graphics Shorts, Settings → Shorts); they are no longer cut from documentaries
+r.post('/api/projects/:id/shorts', () => { throw new HttpError(410, 'Shorts are no longer cut from documentaries. Make a Short from Films → Shorts.'); });
 r.post('/api/projects/:id/preview-copy', async (req, res, { id }) => {
   const p = projectOr404(id);
   const src = String((await jsonBody(req)).path || p.final_video || '');

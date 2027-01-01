@@ -124,6 +124,24 @@ const wait = async (fn, ms = 120000, what = 'condition') => { const t0 = Date.no
   const tokMain = await yt.accessToken(), tokMotion = await yt.ACCOUNT.run({ account: 'motion' }, () => yt.accessToken());
   assert(tokMain === 'MAIN' && tokMotion === 'MOTION', 'uploads of motion films use the motion channel login');
 
+  // 7b. Shorts are their own line: Motion Graphics Shorts, own schedule and queue; none are cut from documentaries
+  const v = services.createProject({ title: 'Old style short', aspect: '9:16' }, false);
+  assert(v.kind === 'motion' && v.motion.format === 'short' && v.aspect === '9:16', 'a vertical film is now always a Motion Graphics Short');
+  store.addIdea({ title: 'Short idea: chai ka hisaab', notes: 'n', status: 'idea', film_type: 'motion', motion_format: 'short', motion_category: 'money', pos: 99 });
+  store.addIdea({ title: 'Documentary idea: Netaji', notes: 'n', status: 'idea', pos: 100 });
+  const sq = autopilot.shortsStatus().queue.rows.filter((r) => r.idea).map((r) => r.idea.title), fq = autopilot.status().queue.rows.filter((r) => r.idea).map((r) => r.idea.title);
+  assert(sq.includes('Short idea: chai ka hisaab') && !sq.includes('Documentary idea: Netaji') && fq.includes('Documentary idea: Netaji') && !fq.includes('Short idea: chai ka hisaab'), 'Short ideas go to the Shorts queue, the others to the films queue');
+  autopilot.saveShorts({ enabled: true, times: '09:00', category: 'money', upload: 'schedule', publish_time: '12:30' });
+  const sp = await autopilot.runNow('manual', 'shorts');
+  assert(sp.kind === 'motion' && sp.aspect === '9:16' && sp.autopilot.line === 'shorts' && sp.title === 'Short idea: chai ka hisaab', `Shorts autopilot made #${sp.id} from the Short idea`);
+  assert(!('shorts' in autopilot.settings()) && autopilot.settings().aspect === '16:9', 'documentary autopilot: no Shorts cut from films, always 16:9');
+  // scheduled publishing: Shorts and films each get one slot a day, they don't take each other's days
+  require('../src/youtube').saveMeta(pid, { publish_at: autopilot.nextPublishSlot(autopilot.shortsSettings(), pid).at.toISOString() }); // pid is a Short (9:16)
+  const doc = services.createProject({ title: 'A documentary', aspect: '16:9' }, false);
+  const d1 = autopilot.nextPublishSlot(autopilot.settings(), doc.id), s2 = autopilot.nextPublishSlot(autopilot.shortsSettings(), sp.id);
+  const day1 = autopilot.nextPublishSlot(autopilot.shortsSettings(), pid).day;
+  assert(d1.day === day1 && s2.day !== day1, `a documentary can go out the same day as a Short (${d1.day}); the next Short waits a day (${s2.day})`);
+
   // 8. the web API the app uses
   require('../src/server').listen(8791, '127.0.0.1');
   await new Promise((r) => setTimeout(r, 300));
@@ -150,6 +168,9 @@ const wait = async (fn, ms = 120000, what = 'condition') => { const t0 = Date.no
   assert(np.language === 'Hindi' && np.motion.theme === 'channel', 'new films take the default language and theme');
   const list = (await api('/api/projects')).data;
   assert(list.find((x) => x.id === pid).kind === 'motion', 'film list tells motion films apart');
+  assert((await api(`/api/projects/${pid}/shorts`, { method: 'POST', body: {} })).status === 410, 'cutting Shorts from a film is gone');
+  const sh = (await api('/api/shorts-autopilot')).data;
+  assert(sh.settings.enabled && sh.settings.category === 'money' && sh.runs.length === 1, 'Shorts settings and runs in the API');
   const page = (await api('/static/app.js')).data.toString();
   assert(/tabScenes/.test(page) && /motionFilmModal/.test(page), 'the web app has the scene editor and the create form');
 

@@ -19,7 +19,7 @@ const STATUS = { running: false, username: null, error: null, mode: null };
 let bot = null;
 
 const COMMANDS = [
-  ['films', 'List films'], ['film', 'Film card: /film 3'], ['new', 'New film: /new Title | topic | 480 (seconds)'], ['short', 'New YouTube Short: /short Title | topic | 60'], ['motion', 'Motion Graphics film: /motion Title | topic | money | short'], ['preview', 'Scene previews of a Motion Graphics film'],
+  ['films', 'List films'], ['film', 'Film card: /film 3'], ['new', 'New film: /new Title | topic | 480 (seconds)'], ['short', 'New Short (Motion Graphics): /short Title | topic | money'], ['motion', 'Motion Graphics long video: /motion Title | topic | money | long'], ['preview', 'Scene previews of a Motion Graphics film'],
   ['use', 'Set active film: /use 3'], ['status', "What's running and what needs you"],
   ['approve', 'Approve the pending step (optional note)'], ['changes', 'Request changes: /changes text'],
   ['say', 'Message the agent (or just type)'], ['resume', 'Start / resume the agent'], ['stop', 'Stop the agent'],
@@ -31,7 +31,7 @@ const COMMANDS = [
   ['upload', 'Upload to YouTube'], ['ideas', 'Idea board'], ['idea', 'Add idea: /idea Title | notes'],
   ['brainstorm', 'AI ideas: /brainstorm theme'], ['makefilm', 'Film from idea: /makefilm 5'],
   ['plan', 'Release date: /plan 5 2026-12-10'], ['calendar', 'Upcoming releases'],
-  ['model', 'Show/set model: /model anthropic claude-opus-5-5'], ['models', 'Configured AI providers'], ['fixvisuals', 'Match pictures to every line, re-render'], ['explain', 'Expand into a fuller explainer'], ['link', 'Web app address (tunnel)'], ['app', 'Open the Studio app inside Telegram'], ['queue', 'Topic queue: what autopilot makes next'], ['shorts', 'Cut Shorts from a film: /shorts 19 2'], ['usage', 'AI tokens & voice used: today, month, or /usage 19'], ['daily', 'Send the daily summary now'], ['autopilot', 'Autopilot: status · on · off · run'], ['help', 'All commands'],
+  ['model', 'Show/set model: /model anthropic claude-opus-5-5'], ['models', 'Configured AI providers'], ['fixvisuals', 'Match pictures to every line, re-render'], ['explain', 'Expand into a fuller explainer'], ['link', 'Web app address (tunnel)'], ['app', 'Open the Studio app inside Telegram'], ['queue', 'Topic queue: what autopilot makes next'], ['usage', 'AI tokens & voice used: today, month, or /usage 19'], ['daily', 'Send the daily summary now'], ['autopilot', 'Autopilot: status · on · off · run'], ['help', 'All commands'],
 ];
 
 const HELP = `<b>Documentary Studio bot</b>
@@ -39,7 +39,7 @@ const HELP = `<b>Documentary Studio bot</b>
 <b>Films</b>
 /films · /film 3 · /use 3 (set the active film)
 /new Title | topic | 480 | 16:9 | Hindi: create and start a film (length in seconds; default 8 min)
-/short Title | topic | 60 | Hinglish: create a vertical YouTube Short
+/short Title | topic | category | Hinglish: a YouTube Short (Motion Graphics, 9:16)
 /motion Title | topic | category | short or long | Hinglish: a Motion Graphics explainer (categories: money, science, history, facts, news, tech, health, general). News films always wait for your approval.
 /preview: the scene pictures of a Motion Graphics film
 /status: what's running and what needs you
@@ -288,8 +288,8 @@ H.new = async (c, a) => {
   const parts = a.split('|').map((s) => s.trim());
   const body = { title: parts[0], topic: parts[1] || parts[0] };
   if (/^\d+$/.test(parts[2] || '')) body.duration_s = +parts[2];
-  if (['16:9', '9:16', '1:1'].includes(parts[3])) body.aspect = parts[3];
-  if (/^shorts?$/i.test(parts[3] || '')) body.aspect = '9:16';
+  if (['16:9', '1:1'].includes(parts[3])) body.aspect = parts[3];
+  if (/^shorts?$|^9:16$/i.test(parts[3] || '')) return H.short(c, [parts[0], parts[1] || ''].join(' | '));
   const lang = (parts[4] || '').toLowerCase();
   if (lang) body.language = lang.startsWith('hing') ? 'Hinglish' : lang.startsWith('hi') ? 'Hindi' : lang.startsWith('en') ? 'English' : parts[4];
   const p = services.createProject(body, true);
@@ -298,9 +298,9 @@ H.new = async (c, a) => {
 };
 // /short Title | topic | seconds | language  -> a vertical YouTube Short
 H.short = async (c, a) => {
-  if (!a.trim()) return send(c, 'Send: <code>/short Title | topic and angle | seconds | English/Hindi/Hinglish</code>\nShorts are vertical (9:16) and at most 3 minutes; 45-60 s works best.');
-  const parts = a.split('|').map((s) => s.trim());
-  return H.new(c, [parts[0], parts[1] || '', parts[2] || '60', 'short', parts[3] || ''].join(' | '));
+  if (!a.trim()) return send(c, 'Send: <code>/short Title | topic and angle | category | Hinglish/Hindi/English</code>\nShorts are Motion Graphics explainers, 9:16, 30-55 s. Categories: ' + require('./motion/script').CATEGORIES.join(', ') + '.');
+  const parts = a.split('|').map((x) => x.trim());
+  return H.motion(c, [parts[0], parts[1] || '', parts[2] || '', 'short', parts[3] || ''].join(' | '));
 };
 H.status = async (c) => {
   const rows = store.projects();
@@ -774,16 +774,7 @@ function queueText() {
   return [`📋 <b>Topic queue</b>${q.enabled ? '' : ' (autopilot is off)'}`, ...(rows.length ? rows : ['(empty)']), '', e(q.note), 'Add a topic: /idea Title | notes'].join('\n');
 }
 H.queue = async (c) => send(c, queueText());
-// /shorts 19 2 -> cut Shorts from a finished film
-H.shorts = async (c, a) => {
-  const [idArg, nArg] = a.trim().split(/\s+/);
-  const pid = resolvePid(c, idArg || ''), p = store.getProject(pid);
-  if (!p || !p.final_video) return send(c, 'That film is not finished yet.');
-  const n = Math.max(1, Math.min(3, parseInt(nArg || '1', 10) || 1));
-  await send(c, `✂ Cutting ${n} Short${n > 1 ? 's' : ''} from #${pid} ${e(p.title)}… I'll tell you when ${n > 1 ? 'they are' : 'it is'} ready.`);
-  require('./shorts').makeShorts(pid, n).then((made) => send(c, made.length ? `✅ Shorts ready:\n${made.map((x) => `#${x.id} ${e(x.title)}`).join('\n')}\nSee them: /video ${made[0].id} · upload from the web app (Publish tab).` : 'No Short could be made (see the film log).'))
-    .catch((err) => send(c, `Shorts failed: ${e(err.message)}`));
-};
+H.shorts = (c) => send(c, 'Shorts are no longer cut from documentaries. Make a Short with /short Title | topic, or turn on Shorts autopilot in the app (Settings → Shorts).');
 
 // ---------------------------------------------------------------- notifications
 async function notifyEvent(ev) {

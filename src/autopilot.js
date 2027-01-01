@@ -15,10 +15,22 @@ const store = require('./store');
 const DEFAULTS = {
   enabled: false, days: [1, 2, 3, 4, 5, 6, 0], times: ['10:00'], tz: '', per_day: 1,
   source: 'both', theme: '', geo: 'IN', duration_s: 480, aspect: '16:9',
-  approve: 'auto', story_wait_h: 3, upload: 'private', publish_time: '18:30', shorts: 1, resumes: 3,
-  film_type: 'documentary', motion_category: 'facts', motion_format: 'short', // film_type: documentary | motion | alternate
+  approve: 'auto', story_wait_h: 3, upload: 'private', publish_time: '18:30', resumes: 3,
+  film_type: 'documentary', motion_category: 'facts', // film_type: documentary | motion (long Motion Graphics) | alternate
 };
-const settings = () => ({ ...DEFAULTS, ...(store.getSetting('autopilot', {}) || {}) });
+// documentaries are always long 16:9 films; Shorts are their own line (below)
+const settings = () => ({ ...DEFAULTS, ...(store.getSetting('autopilot', {}) || {}), aspect: '16:9', _line: 'films' });
+// Shorts autopilot: 9:16 Motion Graphics Shorts on their own schedule, topics and publish time
+const SHORTS_DEFAULTS = {
+  enabled: false, days: [0, 1, 2, 3, 4, 5, 6], times: ['09:00'], tz: '', per_day: 1, source: 'both', theme: '', geo: 'IN',
+  category: 'facts', language: '', look: '', duration_s: 40, approve: 'auto', wait_h: 3, upload: 'schedule', publish_time: '12:30', resumes: 3,
+};
+const shortsSettings = () => ({ ...SHORTS_DEFAULTS, ...(store.getSetting('shorts_autopilot', {}) || {}), _line: 'shorts' });
+const slotsKey = (s) => (s._line === 'shorts' ? 'sslots' : 'slots');
+const runsKey = (s) => (s._line === 'shorts' ? 'sruns' : 'runs');
+const lineOf = (p) => (p && (p.autopilot || {}).line === 'shorts' ? 'shorts' : 'films');
+const settingsFor = (p) => (lineOf(p) === 'shorts' ? shortsSettings() : settings());
+const isShortFilm = (p) => !!p && p.aspect === '9:16';
 const state = () => store.getSetting('autopilot_state', {}) || {};
 const setState = (fn) => { const s = state(); fn(s); store.setSetting('autopilot_state', s); return s; };
 const tzOf = (s) => s.tz || (store.getSetting('telegram', {}) || {}).timezone || 'Asia/Kolkata';
@@ -41,7 +53,7 @@ function dueSlot(s, now = new Date()) {
 }
 // the next scheduled run, for display
 function nextRun(s, now = new Date()) {
-  const tz = tzOf(s), times = cleanTimes(s), done = state().slots || [];
+  const tz = tzOf(s), times = cleanTimes(s), done = state()[slotsKey(s)] || [];
   if (!s.enabled || !times.length || !(s.days || []).length) return null;
   for (let add = 0; add < 8 * 24 * 60; add += 15) {
     const d = new Date(now.getTime() + add * 60000), z = zoned(d, tz);
@@ -59,7 +71,9 @@ function alreadyMade(title) {
   return store.projects().some((p) => { const m = norm(p.title); return m === n || (n.length > 12 && (m.includes(n) || n.includes(m))); });
 }
 // the topic queue: unused ideas in the Idea / Research columns, oldest first (the order autopilot takes them)
-const queuedIdeas = () => { const I = require('./ideas'); I.ensurePos(); return store.ideas().filter((i) => !i.project_id && I.QUEUED.includes(i.status || '') && !alreadyMade(i.title)).sort(I.byPos); };
+// an idea marked as a Motion Graphics Short goes to the Shorts queue; every other idea to the films queue
+const isShortIdea = (i) => i.film_type === 'motion' && i.motion_format === 'short';
+const queuedIdeas = (line = 'films') => { const I = require('./ideas'); I.ensurePos(); return store.ideas().filter((i) => !i.project_id && I.QUEUED.includes(i.status || '') && !alreadyMade(i.title) && (line === 'shorts' ? isShortIdea(i) : !isShortIdea(i))).sort(I.byPos); };
 // the next n run times
 function upcomingSlots(s, n = 6) {
   const out = [];
@@ -75,20 +89,19 @@ function upcomingSlots(s, n = 6) {
   return out;
 }
 // what each coming run will make: the next ideas in order, then (when they run out) a trending topic, or nothing
-function queue(n = 6) {
-  const s = settings();
-  const ideas = s.source === 'trends' ? [] : queuedIdeas();
+function queue(n = 6, s = settings()) {
+  const ideas = s.source === 'trends' ? [] : queuedIdeas(s._line);
   const slots = upcomingSlots(s, Math.max(n, ideas.length ? Math.min(ideas.length, 12) : n));
   const rows = (slots.length ? slots : ideas.map(() => null)).map((slot, i) => (ideas[i] ? { slot, idea: { id: ideas[i].id, title: ideas[i].title } } : { slot, trend: s.source !== 'ideas', empty: s.source === 'ideas' }));
   const ideasLeft = ideas.length;
   const note = s.source === 'trends' ? 'Topics come only from today\'s trends (Settings → Autopilot → Topics from).'
     : !ideasLeft ? (s.source === 'ideas' ? 'The queue is empty and autopilot uses only your ideas: the next run will NOT make a film until you add ideas.' : 'The queue is empty: each run finds a trending topic for your channel at that moment, the best one not made before.')
-    : `${ideasLeft} idea${ideasLeft > 1 ? 's' : ''} in the queue.${s.source === 'both' ? ' After they run out, autopilot uses trending topics.' : ' After they run out, autopilot stops making films until you add more.'}`;
+    : `${ideasLeft} ${s._line === 'shorts' ? 'Short ' : ''}idea${ideasLeft > 1 ? 's' : ''} in the queue.${s.source === 'both' ? ' After they run out, autopilot uses trending topics.' : ' After they run out, autopilot stops making films until you add more.'}`;
   return { rows, ideas_left: ideasLeft, source: s.source, note, enabled: !!s.enabled };
 }
 async function pickTopic(s) {
   if (s.source !== 'trends') {
-    const idea = queuedIdeas()[0];
+    const idea = queuedIdeas(s._line)[0];
     if (idea) return { title: idea.title, topic: idea.notes || idea.title, idea_id: idea.id, from: 'your saved ideas', film_type: idea.film_type || null, motion_category: idea.motion_category, motion_format: idea.motion_format };
     if (s.source === 'ideas') throw new Error('No unused ideas left in Ideas & calendar. Add some, or let autopilot use trending topics.');
   }
@@ -103,28 +116,39 @@ async function pickTopic(s) {
 // ---------------------------------------------------------------- run
 const active = () => store.projects().filter((p) => p.autopilot && !['done'].includes(p.status) && p.stage !== 'done' && !p.autopilot_gave_up);
 let busy = false;
-async function runNow(why = 'manual') {
+async function runNow(why = 'manual', line = 'films') {
   if (busy) throw new Error('Autopilot is already starting a film.');
   busy = true;
+  const s = line === 'shorts' ? shortsSettings() : settings();
   try {
-    const s = settings();
+    if (line === 'shorts') return await runShort(s, why);
     const t = await pickTopic(s);
     const services = require('./services');
     // documentary or Motion Graphics: the idea's own type, else the setting ("alternate" takes turns)
     const lastKind = ((state().runs || [])[0] || {}).kind || 'documentary';
     const motion = t.film_type ? t.film_type === 'motion' : s.film_type === 'motion' || (s.film_type === 'alternate' && lastKind !== 'motion');
     const p = motion
-      ? services.createProject({ kind: 'motion', title: t.title, topic: t.topic, idea_id: t.idea_id, category: t.motion_category || s.motion_category, format: t.motion_format || s.motion_format }, false)
-      : services.createProject({ title: t.title, topic: t.topic, idea_id: t.idea_id, duration_s: s.duration_s, aspect: s.aspect }, false);
+      ? services.createProject({ kind: 'motion', title: t.title, topic: t.topic, idea_id: t.idea_id, category: t.motion_category || s.motion_category, format: 'long' }, false)
+      : services.createProject({ title: t.title, topic: t.topic, idea_id: t.idea_id, duration_s: Math.max(120, s.duration_s), aspect: '16:9' }, false);
     store.updateProject(p.id, { autopilot: { at: Date.now(), why, from: t.from, resumes: 0 } });
     log(p.id, `started this ${motion ? 'Motion Graphics film' : 'film'} (${why === 'manual' ? 'Run now' : `scheduled ${why}`}). Topic from ${t.from}.`);
     require('./agent').kickoff(p.id).catch((e) => store.addEvent(p.id, 'error', `Could not start: ${e.message}`, { fatal: true }));
     setState((st) => { st.runs = [{ pid: p.id, title: p.title, at: Date.now(), why, kind: motion ? 'motion' : 'documentary' }, ...(st.runs || [])].slice(0, 30); st.last_error = null; });
     return store.getProject(p.id);
   } catch (e) {
-    setState((st) => { st.last_error = { at: Date.now(), message: e.message }; });
+    setState((st) => { st[line === 'shorts' ? 's_last_error' : 'last_error'] = { at: Date.now(), message: e.message }; });
     throw e;
   } finally { busy = false; }
+}
+async function runShort(s, why) {
+  const t = await pickTopic(s);
+  const p = require('./services').createProject({ kind: 'motion', format: 'short', title: t.title, topic: t.topic, idea_id: t.idea_id, category: t.motion_category || s.category,
+    duration_s: s.duration_s, language: s.language || undefined, theme: s.look || undefined }, false);
+  store.updateProject(p.id, { autopilot: { at: Date.now(), why, from: t.from, resumes: 0, line: 'shorts' } });
+  log(p.id, `started this Short (${why === 'manual' ? 'Make one now' : `scheduled ${why}`}). Topic from ${t.from}.`);
+  require('./agent').kickoff(p.id).catch((e) => store.addEvent(p.id, 'error', `Could not start: ${e.message}`, { fatal: true }));
+  setState((st) => { st.sruns = [{ pid: p.id, title: p.title, at: Date.now(), why, kind: 'short' }, ...(st.sruns || [])].slice(0, 30); st.s_last_error = null; });
+  return store.getProject(p.id);
 }
 
 // ---------------------------------------------------------------- watching the films it made
@@ -132,11 +156,15 @@ const timers = new Map();
 function onEvent(ev) {
   const p = store.getProject(ev.project_id);
   if (!p || !p.autopilot) return;
-  const s = settings();
+  const s = settingsFor(p);
   if (ev.kind === 'approval') {
     const meta = ev.meta || {};
     if (meta.manual) { log(p.id, 'news film: waiting for YOU to approve it (news is never approved automatically).', { notify: true }); return; }
-    const story = (p.stage || 'story') === 'story' && meta.kind !== 'pictures';
+    if (lineOf(p) === 'shorts' && s.approve === 'script' && meta.kind === 'motion_plan') {
+      log(p.id, `waiting for you to approve the Short's script (Telegram or the app). It approves it by itself after ${s.wait_h} h if you don't answer.`, { minor: true });
+      return;
+    }
+    const story = lineOf(p) === 'films' && (p.stage || 'story') === 'story' && meta.kind !== 'pictures';
     if (s.approve === 'story' && story) {
       log(p.id, `waiting for you to approve the story (Telegram or the app). It approves it by itself after ${s.story_wait_h} h if you don't answer.`, { minor: true });
       return;
@@ -224,7 +252,8 @@ async function approveNow(pid, title) {
 function nextPublishSlot(s, pid, now = new Date()) {
   const tz = tzOf(s);
   const { zonedToUtc } = require('./telegram');
-  const taken = new Set(store.allMeta().filter((m) => m.publish_at && m.project_id !== pid && Date.parse(m.publish_at) > now.getTime())
+  const short = isShortFilm(store.getProject(pid));
+  const taken = new Set(store.allMeta().filter((m) => m.publish_at && m.project_id !== pid && Date.parse(m.publish_at) > now.getTime() && isShortFilm(store.getProject(m.project_id)) === short)
     .map((m) => new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(new Date(m.publish_at))));
   for (let i = 0; i < 60; i++) {
     const day = new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(new Date(now.getTime() + i * 86400e3));
@@ -239,8 +268,8 @@ async function uploadNow(pid) {
   const p = store.getProject(pid);
   const m = store.getMeta(pid) || {};
   if (m.youtube_id) return;
-  await youtube.accessToken(); // throws when YouTube isn't connected
-  const s = settings();
+  await youtube.ACCOUNT.run({ account: youtube.accountFor(p) }, () => youtube.accessToken()); // throws when YouTube isn't connected
+  const s = settingsFor(p);
   if (['private', 'unlisted', 'public'].includes(s.upload)) youtube.saveMeta(pid, { privacy: s.upload, publish_at: null });
   let when = null;
   if (s.upload === 'schedule') {
@@ -255,7 +284,7 @@ async function uploadNow(pid) {
     const before = await youtube.seoReport(p, root).catch(() => ({ score: 0 }));
     await youtube.fixSeo(p, root);
     const t = (store.getMeta(pid) || {}).thumbnail_path;
-    if (p.aspect !== '9:16' && (!t || !fs.existsSync(path.join(root, t)))) {
+    if (!isShortFilm(p) && (!t || !fs.existsSync(path.join(root, t)))) {
       log(pid, 'designing a thumbnail before the upload.', { minor: true });
       await youtube.designThumbnails(p, root).catch((e) => log(pid, `could not design a thumbnail (${String(e.message).slice(0, 140)}); YouTube will pick a frame.`, { minor: true }));
     }
@@ -274,85 +303,77 @@ function haveLock() { // one process only (cPanel can run several)
   try { fs.writeFileSync(lockFile(), JSON.stringify({ pid: process.pid, t: Date.now() })); } catch (_) { /* */ }
   return true;
 }
-// Shorts from each finished autopilot film, once its own upload has a YouTube id (so the Short links to it); if the
-// upload is off or failed, after 6 hours without the link. One film at a time. Each Short gets the next free evening.
-let shortsBusy = false;
-async function shortsTick(s) {
-  if (shortsBusy || !(s.shorts > 0)) return;
-  const youtube = require('./youtube');
-  const now = Date.now();
-  const p = store.projects().find((x) => x.autopilot && x.kind !== 'motion' && x.aspect !== '9:16' && x.status === 'done' && x.final_video && !x.shorts_made && !x.short_of
-    && (s.upload === 'off' || (store.getMeta(x.id) || {}).youtube_id || now / 1000 - (x.updated || 0) > 6 * 3600));
-  if (!p) return;
-  shortsBusy = true;
-  store.updateProject(p.id, { shorts_made: now }); // tried once, even if it fails
-  try {
-    log(p.id, `making ${s.shorts} Short${s.shorts > 1 ? 's' : ''} from this film.`);
-    const made = await require('./shorts').makeShorts(p.id, s.shorts, (m) => log(p.id, m, { minor: true }));
-    for (const sp of made) {
-      if (s.upload === 'off') { log(sp.id, 'Short ready (upload is off in Settings → Autopilot).', { notify: true }); continue; }
-      let how = `as ${s.upload}`;
-      if (s.upload === 'schedule') {
-        const when = nextPublishSlot(s, sp.id);
-        youtube.saveMeta(sp.id, { privacy: 'private', publish_at: when ? when.at.toISOString().replace(/\.\d{3}Z$/, 'Z') : null });
-        how = when ? `scheduled for ${when.at.toLocaleString('en-IN', { timeZone: tzOf(s), dateStyle: 'medium', timeStyle: 'short' })}` : 'private (no free evening found)';
-      } else youtube.saveMeta(sp.id, { privacy: s.upload });
-      const sp2 = store.getProject(sp.id);
-      if (youtube.startUpload(sp2, require('./agent').projectRoot(sp2))) log(sp.id, `Short from film #${p.id} uploading to YouTube ${how}.`, { notify: true });
-      // one upload at a time is gentler on the hosting
-      for (let k = 0; k < 360 && /^(starting|uploading|processing)/.test((store.getMeta(sp.id) || {}).upload_status || ''); k++) await new Promise((r) => setTimeout(r, 5000));
-    }
-    if (!made.length) log(p.id, 'no Short could be made from this film (see its log).', { notify: true });
-  } catch (e) {
-    log(p.id, `Shorts failed: ${String(e.message).slice(0, 200)}`, { notify: true });
-  } finally { shortsBusy = false; }
-}
-
 async function tick(now = new Date()) {
   if (!haveLock()) return;
   const s = settings();
   const agent = require('./agent');
   for (const p of active()) {
     const ap = p.autopilot || {};
+    const ls = settingsFor(p);
     if (p.status === 'awaiting_approval' && p.pending) {
       if (p.pending.manual) continue; // news: only you approve
       const since = (store.getEvents(p.id).filter((e) => e.kind === 'approval').pop() || {}).created || 0;
-      const story = (p.stage || 'story') === 'story' && p.pending.kind !== 'pictures';
-      const waitS = s.approve === 'story' && story ? s.story_wait_h * 3600 : 60;
+      const story = lineOf(p) === 'films' ? (p.stage || 'story') === 'story' && p.pending.kind !== 'pictures' : p.pending.kind === 'motion_plan';
+      const waitS = story && ls.approve === 'story' ? ls.story_wait_h * 3600 : story && ls.approve === 'script' ? ls.wait_h * 3600 : 60;
       if (since && now / 1000 - since > waitS) approveNow(p.id, p.pending.title).catch(() => {});
     } else if (p.status !== 'running' && !agent.isRunning(p.id)) {
       // stopped (error, step limit, server restart): resume after 10 minutes, a few times
       const last = (store.getEvents(p.id).slice(-1)[0] || {}).created || 0;
       if (now / 1000 - last < 600) continue;
-      if ((ap.resumes || 0) >= s.resumes) {
+      if ((ap.resumes || 0) >= ls.resumes) {
         store.updateProject(p.id, { autopilot_gave_up: true });
-        log(p.id, `stopped trying after ${s.resumes} automatic resumes. Look at the log, then press Resume.`, { fatal: true });
+        log(p.id, `stopped trying after ${ls.resumes} automatic resumes. Look at the log, then press Resume.`, { fatal: true });
         continue;
       }
       store.updateProject(p.id, { autopilot: { ...ap, resumes: (ap.resumes || 0) + 1 } });
-      log(p.id, `resuming the film by itself (${(ap.resumes || 0) + 1}/${s.resumes}).`);
+      log(p.id, `resuming the film by itself (${(ap.resumes || 0) + 1}/${ls.resumes}).`);
       try { require('./services').startOrResume(p.id); } catch (e) { log(p.id, `could not resume: ${e.message}`, { minor: true }); }
     }
   }
-  shortsTick(s).catch(() => {});
-  if (!s.enabled) return;
-  const slot = dueSlot(s, now);
-  if (!slot || (state().slots || []).includes(slot)) return;
-  setState((st) => { st.slots = [slot, ...(st.slots || [])].slice(0, 60); });
-  const today = slot.slice(0, 10);
-  const madeToday = (state().runs || []).filter((r) => r.why !== 'manual' && String(r.why).startsWith(today)).length;
-  if (madeToday >= Math.max(1, s.per_day)) return;
-  if (active().some((p) => p.status === 'running' || agent.isRunning(p.id) || p.status === 'awaiting_approval')) {
-    setState((st) => { st.last_error = { at: Date.now(), message: `Skipped ${slot}: the previous autopilot film is still being made.` }; });
-    return;
+  // each line on its own schedule: documentaries (and long Motion Graphics films), and Shorts
+  for (const ls of [s, shortsSettings()]) {
+    if (!ls.enabled) continue;
+    const slot = dueSlot(ls, now), key = slotsKey(ls);
+    if (!slot || (state()[key] || []).includes(slot)) continue;
+    setState((st) => { st[key] = [slot, ...(st[key] || [])].slice(0, 60); });
+    const today = slot.slice(0, 10);
+    const madeToday = (state()[runsKey(ls)] || []).filter((r) => r.why !== 'manual' && String(r.why).startsWith(today)).length;
+    if (madeToday >= Math.max(1, ls.per_day)) continue;
+    if (active().some((p) => lineOf(p) === ls._line && (p.status === 'running' || agent.isRunning(p.id) || p.status === 'awaiting_approval'))) {
+      setState((st) => { st[ls._line === 'shorts' ? 's_last_error' : 'last_error'] = { at: Date.now(), message: `Skipped ${slot}: the previous autopilot ${ls._line === 'shorts' ? 'Short' : 'film'} is still being made.` }; });
+      continue;
+    }
+    try { await runNow(slot, ls._line); } catch (_) { /* recorded in state */ }
   }
-  try { await runNow(slot); } catch (_) { /* recorded in state */ }
 }
 
 function status() {
   const s = settings(), st = state();
   return { settings: s, tz: tzOf(s), next: nextRun(s), runs: (st.runs || []).slice(0, 10).map((r) => ({ ...r, status: (store.getProject(r.pid) || {}).status || 'deleted', stage: (store.getProject(r.pid) || {}).stage })),
     last_error: st.last_error || null, queue: queue(), active: active().map((p) => ({ id: p.id, title: p.title, status: p.status, stage: p.stage })) };
+}
+function shortsStatus() {
+  const s = shortsSettings(), st = state();
+  return { settings: s, tz: tzOf(s), next: nextRun(s), runs: (st.sruns || []).slice(0, 10).map((r) => ({ ...r, status: (store.getProject(r.pid) || {}).status || 'deleted' })),
+    last_error: st.s_last_error || null, queue: queue(6, s), active: active().filter((p) => lineOf(p) === 'shorts').map((p) => ({ id: p.id, title: p.title, status: p.status, stage: p.stage })) };
+}
+function saveShorts(b) {
+  const n = { ...shortsSettings() };
+  delete n._line;
+  if ('enabled' in b) n.enabled = !!b.enabled;
+  if (Array.isArray(b.days)) n.days = b.days.map(Number).filter((d) => d >= 0 && d <= 6);
+  if (b.times != null) n.times = (Array.isArray(b.times) ? b.times : String(b.times).split(/[ ,]+/)).map((t) => String(t).trim()).filter((t) => /^\d{1,2}:\d{2}$/.test(t)).map((t) => t.padStart(5, '0')).slice(0, 6);
+  if (b.tz != null) n.tz = String(b.tz).trim().slice(0, 60);
+  for (const k of ['per_day', 'wait_h', 'resumes']) if (b[k] != null && !Number.isNaN(+b[k])) n[k] = Math.max(k === 'resumes' ? 0 : 1, Math.min(k === 'per_day' ? 6 : 99, +b[k]));
+  if (b.duration_s != null && !Number.isNaN(+b.duration_s)) n.duration_s = Math.max(20, Math.min(58, +b.duration_s));
+  const S = require('./motion/script');
+  for (const [k, ok] of [['source', ['both', 'ideas', 'trends']], ['approve', ['auto', 'script']], ['upload', ['off', 'private', 'unlisted', 'public', 'schedule']], ['category', S.CATEGORIES.filter((c) => c !== 'news')], ['language', ['', ...S.LANGUAGES]]]) if (ok.includes(b[k])) n[k] = b[k];
+  if (b.look != null) n.look = require('./motion/film').themeNames().includes(b.look) ? b.look : '';
+  if (b.publish_time != null && /^\d{1,2}:\d{2}$/.test(String(b.publish_time).trim())) n.publish_time = String(b.publish_time).trim().padStart(5, '0');
+  for (const k of ['theme', 'geo']) if (b[k] != null) n[k] = String(b[k]).slice(0, k === 'geo' ? 2 : 120);
+  if (n.tz) { try { new Intl.DateTimeFormat('en', { timeZone: n.tz }); } catch (_) { throw new Error(`Unknown time zone "${n.tz}" (e.g. Asia/Kolkata)`); } }
+  store.setSetting('shorts_autopilot', n);
+  return shortsStatus();
 }
 function save(b) {
   const s = settings();
@@ -362,11 +383,11 @@ function save(b) {
   if (b.times != null) n.times = (Array.isArray(b.times) ? b.times : String(b.times).split(/[ ,]+/)).map((t) => String(t).trim()).filter((t) => /^\d{1,2}:\d{2}$/.test(t)).map((t) => t.padStart(5, '0')).slice(0, 6);
   if (b.tz != null) n.tz = String(b.tz).trim().slice(0, 60);
   for (const k of ['per_day', 'duration_s', 'story_wait_h', 'resumes']) if (b[k] != null && !Number.isNaN(+b[k])) n[k] = Math.max(k === 'resumes' ? 0 : 1, +b[k]);
-  if (b.shorts != null && !Number.isNaN(+b.shorts)) n.shorts = Math.max(0, Math.min(3, Math.round(+b.shorts)));
-  for (const [k, ok] of [['film_type', ['documentary', 'motion', 'alternate']], ['motion_format', ['short', 'long']], ['motion_category', require('./motion/script').CATEGORIES], ['source', ['both', 'ideas', 'trends']], ['approve', ['auto', 'story']], ['upload', ['off', 'private', 'unlisted', 'public', 'schedule']], ['aspect', ['16:9', '9:16']]]) if (ok.includes(b[k])) n[k] = b[k];
+  for (const [k, ok] of [['film_type', ['documentary', 'motion', 'alternate']], ['motion_category', require('./motion/script').CATEGORIES], ['source', ['both', 'ideas', 'trends']], ['approve', ['auto', 'story']], ['upload', ['off', 'private', 'unlisted', 'public', 'schedule']]]) if (ok.includes(b[k])) n[k] = b[k];
   if (b.publish_time != null && /^\d{1,2}:\d{2}$/.test(String(b.publish_time).trim())) n.publish_time = String(b.publish_time).trim().padStart(5, '0');
   for (const k of ['theme', 'geo']) if (b[k] != null) n[k] = String(b[k]).slice(0, k === 'geo' ? 2 : 120);
   if (n.tz) { try { new Intl.DateTimeFormat('en', { timeZone: n.tz }); } catch (_) { throw new Error(`Unknown time zone "${n.tz}" (e.g. Asia/Kolkata)`); } }
+  delete n._line; delete n.shorts; delete n.motion_format;
   store.setSetting('autopilot', n);
   return status();
 }
@@ -381,13 +402,14 @@ function start() {
 
 // is an autopilot film due within `minutes` (or still being made, or are Shorts waiting)? For the keep-awake visits
 function dueSoon(minutes = 30) {
-  const s = settings();
-  if (!s.enabled) return false;
-  try {
-    const n = nextRun(s);
-    if (n && n.slot) { const [d, t] = n.slot.split(' '); const at = require('./telegram').zonedToUtc(d, t, n.tz).getTime(); if (at - Date.now() < minutes * 60000) return true; }
-  } catch (_) { /* no schedule */ }
-  if (dueSlot(s)) return true;
-  return store.projects().some((p) => p.autopilot && ((p.status !== 'done' && p.status !== 'error' && !(p.autopilot || {}).gave_up) || (p.status === 'done' && s.shorts > 0 && !p.shorts_made && !p.short_of)));
+  for (const s of [settings(), shortsSettings()]) {
+    if (!s.enabled) continue;
+    try {
+      const n = nextRun(s);
+      if (n && n.slot) { const [d, t] = n.slot.split(' '); const at = require('./telegram').zonedToUtc(d, t, n.tz).getTime(); if (at - Date.now() < minutes * 60000) return true; }
+    } catch (_) { /* no schedule */ }
+    if (dueSlot(s)) return true;
+  }
+  return store.projects().some((p) => p.autopilot && p.status !== 'done' && p.status !== 'error' && !p.autopilot_gave_up);
 }
-module.exports = { queue, dueSoon, nextPublishSlot, start, tick, runNow, status, save, settings, dueSlot, nextRun, onEvent, _uploadNow: uploadNow };
+module.exports = { shortsStatus, saveShorts, shortsSettings, queue, dueSoon, nextPublishSlot, start, tick, runNow, status, save, settings, dueSlot, nextRun, onEvent, _uploadNow: uploadNow };
