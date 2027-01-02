@@ -48,10 +48,13 @@ async function suggest(c, line, n) {
     : motion ? 'long animated Motion Graphics explainer videos (3-10 min: numbers, charts, timelines)' : 'narrated documentary films (8-15 min, archive photos, maps and documents)';
   const k = known(c.id);
   const list = (a, f) => a.slice(0, 35).map((x, i) => `${i + 1}. ${f(x)}`).join('\n') || '(none)';
+  // YouTube: what is watched now in this niche (Shorts-length for the Shorts queue), with view counts
+  const yt = await youtubeNow(c, niche, shortsLine, lang);
+  const fmtViews = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n || 0));
   const prompt = `Pick ${n} TRENDING topics for ${what} on the YouTube channel "${c.name}".
 Channel niche: ${niche}
 Viewers: India, watching in ${lang}.
-Use the trend lists below: every idea must come from a trend item (what people search or read now) AND fit the niche. If fewer trends fit,
+Use the trend lists below: every idea must come from a trend item (what people search, read or watch now) AND fit the niche. Prefer topics that the YouTube list shows already pull views in this niche, with a fresh angle. If fewer trends fit,
 give an evergreen idea in the niche that is timely because of a trend nearby (a related date, a price change, a news event).
 The idea is the explanation BEHIND the trend (how it works, why it happens, the numbers, the history), not the news itself.
 Skip gossip, match scores, exam results, box office. Be fair and factual on sensitive news; no financial or medical advice.
@@ -66,10 +69,30 @@ ${list(L.news, (x) => x.title)}
 WIKIPEDIA MOST READ:
 ${list(L.wiki, (x) => x.title)}
 
+YOUTUBE, most watched in the last 30 days about this niche${shortsLine ? ' (Shorts)' : ''}: learn which topics and hooks pull views, don't copy titles:
+${yt ? list(yt.niche, (x) => `${x.title} — ${x.channel}${x.views ? ` — ${fmtViews(x.views)} views` : ''}`) : '(YouTube not connected)'}
+
+YOUTUBE, trending in India today:
+${yt ? list(yt.popular, (x) => `${x.title} — ${x.channel}`) : '(YouTube not connected)'}
+
 Titles ${lang === 'English' ? 'in English' : `in ${lang === 'Hinglish' ? 'Hinglish written in Roman letters' : lang}`}, catchy, max 70 characters.
 Reply as JSON: {"ideas": [{"title": "…", "notes": "what to explain and the angle, the numbers or sources to use", "why_now": "the trend it comes from", "category": "money|science|history|facts|tech|health|general"}]}`;
   const j = await llm.completeJson(prompt, 'You are a YouTube channel strategist. Reply with JSON only.');
   return ((j && j.ideas) || []).filter((x) => x && x.title && !k.has(x.title)).slice(0, n);
+}
+
+// YouTube lists for a channel (needs any connected YouTube login; an hour's cache; ~102 of the 10,000 daily quota)
+const ytCache = new Map();
+async function youtubeNow(c, niche, shorts, lang) {
+  const key = `${c.id}|${shorts ? 's' : 'l'}`;
+  const hit = ytCache.get(key);
+  if (hit && Date.now() - hit.at < 3600e3) return hit.v;
+  const T = require('./trends');
+  const q = String(niche || '').split(/[,;.]/)[0].slice(0, 80);
+  const all = await T.youtubePopular('IN', q, { shorts, long: !shorts, account: c.id, lang: /english/i.test(lang) ? 'en' : 'hi', max: 20 }).catch(() => null);
+  const v = all ? { niche: all.filter((x) => x.theme).sort((a, b) => (b.views || 0) - (a.views || 0)), popular: all.filter((x) => !x.theme) } : null;
+  ytCache.set(key, { at: Date.now(), v });
+  return v;
 }
 
 // top up one queue of a channel (line: films | shorts)

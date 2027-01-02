@@ -82,6 +82,8 @@ const assert = (c, m) => { if (!c) { console.error('FAIL:', m); process.exit(1);
   const T = require('../src/trends');
   T.googleTrends = async () => [{ title: 'RBI repo rate', news: ['RBI keeps repo rate'] }, { title: 'IPL auction', news: [] }];
   T.googleNews = async () => [{ title: 'Petrol price cut by ₹2' }]; T.wikipediaTop = async () => [{ title: 'Inflation' }];
+  let ytOpts = null;
+  T.youtubePopular = async (geo, q, opts) => { ytOpts = { q, ...opts }; return [{ title: 'SIP vs FD: 10 saal baad kaun jeeta?', channel: 'Money Shorts', views: 2400000, theme: true }, { title: 'Big match highlights', channel: 'Sports' }]; };
   let asked = '';
   llm.chat = async (pr, m, sys, msgs) => { asked = msgs[0].text || msgs[0].content || ''; return { text: JSON.stringify({ ideas: [{ title: 'Repo rate badla, aapki EMI kitni badli?', notes: 'EMI maths', why_now: 'RBI repo rate', category: 'money' }, { title: 'Credit card ka jaal', notes: 'dup' }, { title: 'Petrol ₹2 sasta: kiska kitna?', notes: 'breakdown', why_now: 'price cut' }] }), usage: {} }; };
   assert(pe.autofill.enabled && pe.autofill.keep === 6 && !channels.get('main').autofill.enabled, 'new channels fill their queue from trends by default (main: off)');
@@ -90,6 +92,7 @@ const assert = (c, m) => { if (!c) { console.error('FAIL:', m); process.exit(1);
   assert(fr.added === 2 && fr.lines.length === 2 && added.every((i) => i.film_type === 'motion' && ['short', 'long'].includes(i.motion_format)), `auto-fill added ${fr.added} Motion Graphics ideas for this channel (it checks both of its queues: long videos and Shorts)`);
   assert(!added.some((i) => i.title === 'Credit card ka jaal'), 'an idea already made or queued is not added again');
   assert(/everyday money in numbers/.test(asked) && /RBI repo rate/.test(asked) && /Petrol price cut/.test(asked), "the AI gets the channel's niche and today's trend lists");
+  assert(/SIP vs FD: 10 saal baad kaun jeeta\? — Money Shorts — 2\.4M views/.test(asked) && /Big match highlights/.test(asked) && ytOpts.q === 'everyday money in numbers', "and YouTube: the most watched videos in its niche (with views) and today's trending videos");
   const again = await require('../src/ideafill').fill(pe.id);
   assert(again.lines.every((x) => x.later || x.added === 0), 'not filled again within a few hours');
 

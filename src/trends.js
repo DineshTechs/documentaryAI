@@ -96,10 +96,12 @@ async function anniversaries(lang, geo = 'IN') {
   return out.sort((a, b) => b.rank - a.rank || a.date.localeCompare(b.date)).slice(0, 25);
 }
 
-async function youtubePopular(geo, theme) {
+// YouTube: what India watches now (most popular) and the most watched videos about a theme in the last 30 days.
+// opts.shorts: only Shorts-length videos for the theme search; opts.account: whose YouTube login to use (any works)
+async function youtubePopular(geo, theme, opts = {}) {
   const youtube = require('./youtube');
   let token;
-  try { token = await youtube.accessToken(); } catch (_) { return null; } // not connected: skip quietly
+  try { token = await youtube.accessToken(opts.account && youtube.connectedAs(opts.account) ? opts.account : 'main'); } catch (_) { return null; } // not connected: skip quietly
   const h = { authorization: `Bearer ${token}` };
   const vids = [];
   const j = await get(`https://www.googleapis.com/youtube/v3/videos?part=snippet,statistics&chart=mostPopular&regionCode=${encodeURIComponent(geo)}&maxResults=25`, { headers: h });
@@ -107,8 +109,13 @@ async function youtubePopular(geo, theme) {
   if (theme) {
     // the most watched videos about your theme in the last 30 days (costs 100 of the daily 10,000 quota)
     const after = new Date(Date.now() - 30 * 86400e3).toISOString();
-    const s = await get(`https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&order=viewCount&maxResults=15&regionCode=${encodeURIComponent(geo)}&publishedAfter=${after}&q=${encodeURIComponent(theme)}`, { headers: h }).catch(() => null);
-    for (const v of (s && s.items) || []) vids.push({ title: decode(v.snippet.title), channel: v.snippet.channelTitle, theme: true, url: `https://youtu.be/${v.id.videoId}` });
+    const dur = opts.shorts ? '&videoDuration=short' : opts.long ? '&videoDuration=medium' : '';
+    const s = await get(`https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&order=viewCount&maxResults=${opts.max || 15}&regionCode=${encodeURIComponent(geo)}&relevanceLanguage=${opts.lang || 'hi'}&publishedAfter=${after}${dur}&q=${encodeURIComponent(theme)}`, { headers: h }).catch(() => null);
+    const ids = ((s && s.items) || []).map((v) => v.id.videoId).filter(Boolean);
+    // their view counts, so the AI sees what really works (1 quota unit)
+    const stats = ids.length ? await get(`https://www.googleapis.com/youtube/v3/videos?part=statistics&id=${ids.join(',')}`, { headers: h }).catch(() => null) : null;
+    const views = Object.fromEntries(((stats && stats.items) || []).map((v) => [v.id, +(v.statistics || {}).viewCount || 0]));
+    for (const v of (s && s.items) || []) vids.push({ title: decode(v.snippet.title), channel: v.snippet.channelTitle, theme: true, views: views[v.id.videoId] || 0, url: `https://youtu.be/${v.id.videoId}` });
   }
   return vids;
 }
@@ -192,4 +199,4 @@ Return 10-12 ideas, best first, as JSON:
   return res;
 }
 
-module.exports = { find, googleTrends, googleNews, wikipediaTop, anniversaries, _decode: decode };
+module.exports = { find, youtubePopular, googleTrends, googleNews, wikipediaTop, anniversaries, _decode: decode };
