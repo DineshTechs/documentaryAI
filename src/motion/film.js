@@ -55,7 +55,7 @@ function isRunning(pid) {
 function options(p) {
   const m = p.motion || {};
   return { topic: [p.topic || p.title, p.brief].filter(Boolean).join('\n'), category: m.category || 'facts', language: p.language || m.language || 'Hinglish',
-    format: m.format || (p.aspect === '16:9' ? 'long' : 'short'), tone: m.tone || '', duration_s: p.duration_s || (m.format === 'long' ? 240 : 40) };
+    format: m.format || (p.aspect === '16:9' ? 'long' : 'short'), tone: m.tone || '', duration_s: p.duration_s || (m.format === 'long' ? 240 : 40), auto_length: !!m.auto_length };
 }
 const manualOnly = (p) => (p.motion || {}).category === 'news'; // news: always approved by you
 
@@ -120,6 +120,7 @@ async function run(pid) {
       timed = { ...work, voice_sig: voiceSig(plan), loudness: { lufs: snd.lufs, true_peak: snd.true_peak } };
       writeJson(file(p, 'timed'), timed);
       log(pid, `Voice and soundtrack ready: ${timed.total.toFixed(1)} s, ${snd.lufs} LUFS.`);
+      store.updateProject(pid, { duration_s: Math.round(timed.total) }); // the real length (the topic may have chosen it)
     } else if (sig(timed.scenes.map((s) => [s.template, s.data])) !== sig(plan.scenes.map((s) => [s.template, s.data])) || timed.theme !== plan.theme) {
       // pictures edited, words the same: keep the voice, take the new pictures
       timed = { ...timed, theme: plan.theme, theme_custom: plan.theme_custom, scenes: timed.scenes.map((s, i) => ({ ...s, template: plan.scenes[i].template, data: plan.scenes[i].data, calc: plan.scenes[i].calc })) };

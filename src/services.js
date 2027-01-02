@@ -35,11 +35,13 @@ function createMotion(b, title, autostart) {
   const format = b.format === 'long' || b.aspect === '16:9' ? 'long' : 'short';
   const language = S.LANGUAGES.includes(b.language) ? b.language : (require('./motion/film').settings().language || 'Hinglish');
   const theme = require('./motion/film').themeNames().includes(b.theme) ? b.theme : ((store.getSetting('motion', {}) || {}).theme || null);
+  // "auto" (or 0): the AI gives each film the length its topic needs (Shorts 25-55 s, long videos 3-10 min)
+  const auto = b.duration_s == null || b.duration_s === '' || b.duration_s === 'auto' || b.duration_s === 0 || b.duration_s === '0' || b.auto_length === true; // no length given: auto
   const dur = parseInt(b.duration_s, 10) || (format === 'long' ? 240 : 40);
   const p = store.addProject({
     kind: 'motion', title, slug: slugify(title), topic: b.topic || title, brief: b.brief || '', language, idea_id: b.idea_id || null,
     aspect: format === 'long' ? '16:9' : '9:16', duration_s: format === 'long' ? Math.min(600, Math.max(90, dur)) : Math.min(58, Math.max(20, dur)),
-    motion: { category: S.CATEGORIES.includes(b.category) ? b.category : 'facts', format, tone: String(b.tone || '').slice(0, 80), theme }, stage: 'plan', status: 'idle',
+    motion: { category: S.CATEGORIES.includes(b.category) ? b.category : 'facts', format, tone: String(b.tone || '').slice(0, 80), theme, auto_length: auto }, stage: 'plan', status: 'idle',
   });
   fs.mkdirSync(path.join(agent.projectRoot(p), 'motion'), { recursive: true });
   store.addEvent(p.id, 'system', `Motion Graphics film created (${language}, ${format === 'long' ? 'long video' : 'Short'}, ${p.motion.category})`);

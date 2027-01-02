@@ -401,12 +401,12 @@ async function motionFilmModal(prefill = {}) {
       <div><label>Tone (optional)</label><input id="m-tone" placeholder="friendly, curious, a bit funny"></div></div>
     <label style="display:flex;gap:8px;align-items:center;margin-top:14px"><input type="checkbox" id="m-auto" checked style="width:auto"> Start right away</label>
     <div class="actions"><button data-close>Cancel</button><button class="primary" id="m-go">Create</button></div>`, (m, close) => {
-    const lens = () => ($("#m-fmt", m).value === "long" ? [[120, "2 min"], [180, "3 min"], [240, "4 min"], [360, "6 min"], [480, "8 min"]] : [[30, "30 s"], [40, "40 s"], [50, "50 s"]]);
-    const fill = () => { $("#m-dur", m).innerHTML = lens().map(([v, t], i) => `<option value="${v}" ${i === 1 ? "selected" : ""}>${t}</option>`).join(""); };
+    const lens = () => ($("#m-fmt", m).value === "long" ? [["auto", "Auto: as long as the topic needs (3-10 min)"], [120, "2 min"], [180, "3 min"], [240, "4 min"], [360, "6 min"], [480, "8 min"]] : [["auto", "Auto: as long as the topic needs (25-55 s)"], [30, "30 s"], [40, "40 s"], [50, "50 s"]]);
+    const fill = () => { $("#m-dur", m).innerHTML = lens().map(([v, t], i) => `<option value="${v}" ${i === 0 ? "selected" : ""}>${t}</option>`).join(""); };
     fill(); $("#m-fmt", m).onchange = fill;
     $("#m-go", m).onclick = (e) => act(e.target, async () => {
       const p = await api("/api/projects", { method: "POST", body: { kind: "motion", title: $("#m-title", m).value, topic: $("#m-topic", m).value || $("#m-title", m).value,
-        category: $("#m-cat", m).value, format: $("#m-fmt", m).value, duration_s: +$("#m-dur", m).value, language: $("#m-lang", m).value, theme: $("#m-theme", m).value, tone: $("#m-tone", m).value,
+        category: $("#m-cat", m).value, format: $("#m-fmt", m).value, duration_s: $("#m-dur", m).value === "auto" ? "auto" : +$("#m-dur", m).value, language: $("#m-lang", m).value, theme: $("#m-theme", m).value, tone: $("#m-tone", m).value,
         autostart: $("#m-auto", m).checked, idea_id: prefill.id || null } });
       close(); location.hash = `#/films/${p.id}`;
     });
@@ -1562,7 +1562,7 @@ async function shortsPane(box) {
     <div class="row"><div><label for="sh-src">Topics from</label><select id="sh-src"><option value="both">My Short ideas first, then trends</option><option value="ideas">Only my Short ideas</option><option value="trends">Only today's trends</option></select></div>
       ${field("sh-theme", "Theme for trends (optional)", s.theme, { ph: "e.g. money, science facts" })}
       <div><label for="sh-cat">Category</label><select id="sh-cat">${MOTION_CATS.filter(([k]) => k !== "news").map(([k, t]) => `<option value="${k}">${t}</option>`).join("")}</select><div class="hint">News Shorts are made only by hand (they always need your approval).</div></div></div>
-    <div class="row"><div><label for="sh-len">Length</label><select id="sh-len"><option value="30">30 s</option><option value="40">40 s</option><option value="50">50 s</option></select></div>
+    <div class="row"><div><label for="sh-len">Length</label><select id="sh-len"><option value="0">Auto: as long as the topic needs (25-55 s)</option><option value="30">Always 30 s</option><option value="40">Always 40 s</option><option value="50">Always 50 s</option></select></div>
       <div><label for="sh-lang">Language</label><select id="sh-lang"><option value="">Motion graphics default (${esc(ms.language || "Hinglish")})</option>${["Hinglish", "Hindi", "English"].map((l) => `<option>${l}</option>`).join("")}</select></div>
       <div><label for="sh-look">Theme</label><select id="sh-look"><option value="">Motion graphics default / vary</option>${(ms.themes || []).map((t) => `<option value="${t}">${esc((ms.theme_colors[t] || {}).name || (t === "channel" ? "Channel colours" : t))}</option>`).join("")}</select></div></div>
     <div class="row"><div><label for="sh-apr">Approvals</label><select id="sh-apr"><option value="auto">Approve automatically, after an AI check of the script</option><option value="script">I approve the script (by itself after the hours below)</option></select></div>
@@ -1572,7 +1572,7 @@ async function shortsPane(box) {
     <div class="btnrow"><button class="primary" id="sh-save">Save Shorts settings</button></div>
     <h3>Scheduled on YouTube</h3>${(st.scheduled || []).map((x) => `<div><a href="#/films/${x.pid}">#${x.pid} ${esc(x.title || "")}</a> <span class="hint">goes public ${esc(new Date(x.at).toLocaleString())}${x.uploaded ? "" : " (uploading)"}</span></div>`).join("") || '<p class="hint">Nothing scheduled yet.</p>'}
     <h3>Recent Shorts by autopilot</h3>${st.runs.map((r) => `<div><a href="#/films/${r.pid}">#${r.pid} ${esc(r.title)}</a> <span class="pill ${esc(r.status)}">${esc(r.status)}</span> <span class="hint">${esc(r.why === "manual" ? "Make one now" : r.why)}</span></div>`).join("") || '<p class="hint">None yet.</p>'}`;
-  $("#sh-src").value = s.source; $("#sh-cat").value = s.category; $("#sh-len").value = String(s.duration_s <= 34 ? 30 : s.duration_s >= 46 ? 50 : 40); $("#sh-lang").value = s.language || "";
+  $("#sh-src").value = s.source; $("#sh-cat").value = s.category; $("#sh-len").value = !s.duration_s ? "0" : String(s.duration_s <= 34 ? 30 : s.duration_s >= 46 ? 50 : 40); $("#sh-lang").value = s.language || "";
   $("#sh-look").value = s.look || ""; $("#sh-apr").value = s.approve; $("#sh-up").value = s.upload;
   $("#sh-n").value = String(Math.min(6, Math.max(1, s.times.length)));
   const PRESET = { 1: [["09:00"], ["12:30"]], 2: [["08:00", "14:00"], ["11:00", "18:00"]], 3: [["07:00", "11:00", "15:00"], ["10:00", "14:00", "19:00"]], 4: [["06:00", "10:00", "14:00", "17:00"], ["09:00", "13:00", "17:00", "20:00"]], 5: [["06:00", "09:00", "12:00", "15:00", "18:00"], ["09:00", "12:00", "15:00", "18:00", "21:00"]], 6: [["05:00", "08:00", "11:00", "14:00", "17:00", "20:00"], ["08:00", "11:00", "14:00", "17:00", "20:00", "22:00"]] };

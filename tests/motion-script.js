@@ -72,6 +72,13 @@ bad.scenes[5].narration = 'Abhi khareed lo ye fund, pakka return milega.';
   four.scenes[1].narration = 'Aaj sau rupaye mein {a} chai aati hai, baarah saal baad sirf {b}.';
   const f4 = script.check(four, { format: 'short', language: 'Hinglish', category: 'money', duration_s: 30 });
   assert(!f4.errors.some((e) => /voice says/.test(e)) && /sirf 4/.test(f4.plan ? f4.plan.scenes[1].narration : JSON.stringify(f4)), 'with the calc reference the narration gets the real number (sirf 4)');
+  // auto length: the prompt asks the AI to fit the length to the topic, and only the format limits are checked
+  const pa = script.buildPrompt({ topic: 't', category: 'history', language: 'Hinglish', format: 'short', duration_s: 40, auto: true }, 'question', []);
+  assert(/choose what THIS topic needs, between 25 and 55 seconds/.test(pa) && /"length_s"/.test(pa), 'auto length: the AI is asked to fit the Short to the topic (25-55 s)');
+  const short = JSON.parse(JSON.stringify(good)); // about 30 s
+  const ca = script.check(short, { format: 'short', language: 'Hinglish', category: 'money', duration_s: 50, auto: true });
+  const cf = script.check(short, { format: 'short', language: 'Hinglish', category: 'money', duration_s: 50 });
+  assert(!ca.errors.some((e) => /narration is only/.test(e)) && cf.errors.some((e) => /narration is only/.test(e)), 'auto length: a short, complete Short is fine; with a fixed 50 s it is refused');
   console.log('MOTION SCRIPT OK');
   process.exit(0);
 })().catch((e) => { console.error('FAIL', e); process.exit(1); });

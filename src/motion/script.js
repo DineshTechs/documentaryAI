@@ -52,7 +52,9 @@ function buildPrompt(o, style, recent) {
     : lang === 'Hindi' ? 'Hindi in Devanagari script for narration and on-screen text. English words only where Indians commonly use them.'
       : 'Simple English for an Indian audience.';
   const fmt = o.format === 'short'
-    ? `YouTube Short: 5-8 scenes, ${o.duration_s || 40} seconds of narration in total (about ${Math.round((o.duration_s || 40) * SPEECH_RATE[lang])} words), each scene 4-9 s (10-22 words).`
+    ? (o.auto ? `YouTube Short: 4-8 scenes, each scene 4-9 s (10-22 words). LENGTH: choose what THIS topic needs, between 25 and 55 seconds of narration (about ${Math.round(25 * SPEECH_RATE[lang])}-${Math.round(55 * SPEECH_RATE[lang])} words): one surprising fact or number ≈ 25-30 s, a comparison or a formula ≈ 35-45 s, a timeline or a story with several steps ≈ 45-55 s. Never pad to make it longer, never squeeze a story that needs more time. Put your choice in "length_s".`
+      : `YouTube Short: 5-8 scenes, ${o.duration_s || 40} seconds of narration in total (about ${Math.round((o.duration_s || 40) * SPEECH_RATE[lang])} words), each scene 4-9 s (10-22 words).`)
+    : o.auto ? `Long video: LENGTH: choose what THIS topic needs, between 3 and 10 minutes (about ${Math.round(180 * SPEECH_RATE[lang])}-${Math.round(600 * SPEECH_RATE[lang])} words), 10-30 scenes of 10-30 s each; a focused explainer ≈ 3-5 min, a history or a story with many steps ≈ 6-10 min. Never pad. Put your choice in "length_s".`
     : `Long video: ${Math.max(10, Math.round((o.duration_s || 480) / 20))}-${Math.max(14, Math.round((o.duration_s || 480) / 14))} scenes, about ${Math.round((o.duration_s || 480) / 60)} minutes of narration (${Math.round((o.duration_s || 480) * SPEECH_RATE[lang])} words), each scene 10-30 s.`;
   const cat = {
     money: 'MONEY: explain the concept only. No advice to buy, sell or invest in anything specific, no promised or guaranteed returns, no "best fund/stock". Use example figures (labelled example) for illustrations, and real figures only with a source.',
@@ -89,7 +91,7 @@ A GOOD EXAMPLE (the channel's reference Short; copy its quality, not its topic):
 Note how: every figure comes from calc; the voice says numbers in words or the same figures the screen shows; the screen shows key words, not the sentence.
 
 Reply with JSON only:
-{"title": "video title in ${lang}",
+{"title": "video title in ${lang}",${o.auto ? ' "length_s": 40,' : ''}
  "scenes": [{"template": "hook", "data": {…}, "narration": "what the voice says in this scene (${lang})",${lang === 'Hinglish' ? ' "voice": "the same narration in Devanagari",' : ''} "calc": [], "sources": [{"url": "", "what": ""}]}],
  "youtube": {"title": "max 90 characters, ${lang}", "description": "2-4 short paragraphs in ${lang}, then the sources as a list", "tags": ["8-15 tags"], "hashtags": ["#3-5"]}}`;
 }
@@ -215,8 +217,11 @@ function check(raw, o) {
     const secs = scenes.reduce((t, s) => t + words(s.narration) / SPEECH_RATE[o.language] + 0.5, 0);
     if (o.format === 'short' && secs > 58) errors.push(`the narration is about ${Math.round(secs)} s; a Short must stay under 58 s (cut words)`);
     const want = o.duration_s || (o.format === 'short' ? 40 : 480);
-    if (secs < want * 0.7) errors.push(`the narration is only about ${Math.round(secs)} s, the video should be about ${want} s: add scenes or words (about ${Math.round(want * SPEECH_RATE[o.language])} words in total)`);
-    if (o.format !== 'short' && secs > want * 1.4) errors.push(`the narration is about ${Math.round(secs)} s, much longer than the ${want} s asked: cut it down`);
+    if (o.auto) { // the AI chose the length for the topic: only the limits of the format
+      if (o.format === 'short' && secs < 22) errors.push(`the narration is only about ${Math.round(secs)} s: a Short needs at least 25 s to tell something`);
+      if (o.format !== 'short' && (secs < 150 || secs > 660)) errors.push(`the narration is about ${Math.round(secs)} s; a long video should be 3-10 minutes`);
+    } else if (secs < want * 0.7) errors.push(`the narration is only about ${Math.round(secs)} s, the video should be about ${want} s: add scenes or words (about ${Math.round(want * SPEECH_RATE[o.language])} words in total)`);
+    if (!o.auto && o.format !== 'short' && secs > want * 1.4) errors.push(`the narration is about ${Math.round(secs)} s, much longer than the ${want} s asked: cut it down`);
     if (o.category === 'news') {
       const doms = new Set(scenes.flatMap((s) => s.sources.map((x) => domainOf(host(x.url)))).filter(Boolean));
       if (doms.size < 2) errors.push(`news needs at least two independent sources (different websites); found ${doms.size}`);
@@ -255,6 +260,7 @@ async function makePlan(input, { pid = null, onLog = () => {}, themeFixed = null
     format: input.format === 'long' ? 'long' : 'short',
     tone: input.tone || '', notes: input.notes || '',
     duration_s: +input.duration_s || (input.format === 'long' ? 480 : 40),
+    auto: !!input.auto_length, // the AI picks the length that fits the topic
   };
   if (!o.topic) throw new Error('Topic is required');
   const recent = recentFilms();

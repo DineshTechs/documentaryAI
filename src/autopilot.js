@@ -23,7 +23,7 @@ const settings = () => ({ ...DEFAULTS, ...(store.getSetting('autopilot', {}) || 
 // Shorts autopilot: 9:16 Motion Graphics Shorts on their own schedule, topics and publish time
 const SHORTS_DEFAULTS = {
   enabled: false, days: [0, 1, 2, 3, 4, 5, 6], times: ['09:00'], publish_times: ['12:30'], tz: '', per_day: 1, source: 'both', theme: '', geo: 'IN',
-  category: 'facts', language: '', look: '', duration_s: 40, approve: 'auto', wait_h: 3, upload: 'schedule', publish_time: '12:30', resumes: 3,
+  category: 'facts', language: '', look: '', duration_s: 0, // 0: each Short as long as its topic needs approve: 'auto', wait_h: 3, upload: 'schedule', publish_time: '12:30', resumes: 3,
 };
 const shortsSettings = () => ({ ...SHORTS_DEFAULTS, ...(store.getSetting('shorts_autopilot', {}) || {}), _line: 'shorts' });
 const slotsKey = (s) => (s._line === 'shorts' ? 'sslots' : 'slots');
@@ -160,7 +160,7 @@ async function runNow(why = 'manual', line = 'films') {
     const lastKind = ((state().runs || [])[0] || {}).kind || 'documentary';
     const motion = t.film_type ? t.film_type === 'motion' : s.film_type === 'motion' || (s.film_type === 'alternate' && lastKind !== 'motion');
     const p = motion
-      ? services.createProject({ kind: 'motion', title: t.title, topic: t.topic, idea_id: t.idea_id, category: t.motion_category || s.motion_category, format: 'long' }, false)
+      ? services.createProject({ kind: 'motion', title: t.title, topic: t.topic, idea_id: t.idea_id, category: t.motion_category || s.motion_category, format: 'long', duration_s: 'auto' }, false)
       : services.createProject({ title: t.title, topic: t.topic, idea_id: t.idea_id, duration_s: Math.max(120, s.duration_s), aspect: '16:9' }, false);
     store.updateProject(p.id, { autopilot: { at: Date.now(), why, from: t.from, resumes: 0 } });
     log(p.id, `started this ${motion ? 'Motion Graphics film' : 'film'} (${why === 'manual' ? 'Run now' : `scheduled ${why}`}). Topic from ${t.from}.`);
@@ -175,7 +175,7 @@ async function runNow(why = 'manual', line = 'films') {
 async function runShort(s, why) {
   const t = await pickTopic(s);
   const p = require('./services').createProject({ kind: 'motion', format: 'short', title: t.title, topic: t.topic, idea_id: t.idea_id, category: t.motion_category || s.category,
-    duration_s: s.duration_s, language: s.language || undefined, theme: s.look || undefined }, false);
+    duration_s: s.duration_s || 'auto', language: s.language || undefined, theme: s.look || undefined }, false);
   store.updateProject(p.id, { autopilot: { at: Date.now(), why, from: t.from, resumes: 0, line: 'shorts' } });
   log(p.id, `started this Short (${why === 'manual' ? 'Make one now' : `scheduled ${why}`}). Topic from ${t.from}.`);
   require('./agent').kickoff(p.id).catch((e) => store.addEvent(p.id, 'error', `Could not start: ${e.message}`, { fatal: true }));
@@ -413,7 +413,7 @@ function saveShorts(b) {
   if (b.times != null) n.times = (Array.isArray(b.times) ? b.times : String(b.times).split(/[ ,]+/)).map((t) => String(t).trim()).filter((t) => /^\d{1,2}:\d{2}$/.test(t)).map((t) => t.padStart(5, '0')).slice(0, 6);
   if (b.tz != null) n.tz = String(b.tz).trim().slice(0, 60);
   for (const k of ['per_day', 'wait_h', 'resumes']) if (b[k] != null && !Number.isNaN(+b[k])) n[k] = Math.max(k === 'resumes' ? 0 : 1, Math.min(k === 'per_day' ? 6 : 99, +b[k]));
-  if (b.duration_s != null && !Number.isNaN(+b.duration_s)) n.duration_s = Math.max(20, Math.min(58, +b.duration_s));
+  if (b.duration_s != null && !Number.isNaN(+b.duration_s)) n.duration_s = +b.duration_s === 0 ? 0 : Math.max(20, Math.min(58, +b.duration_s));
   const S = require('./motion/script');
   for (const [k, ok] of [['source', ['both', 'ideas', 'trends']], ['approve', ['auto', 'script']], ['upload', ['off', 'private', 'unlisted', 'public', 'schedule']], ['category', S.CATEGORIES.filter((c) => c !== 'news')], ['language', ['', ...S.LANGUAGES]]]) if (ok.includes(b[k])) n[k] = b[k];
   if (b.look != null) n.look = require('./motion/film').themeNames().includes(b.look) ? b.look : '';
