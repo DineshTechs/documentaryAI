@@ -72,8 +72,9 @@ const chParam = (req) => (channelsLib.exists(req.query.channel) ? req.query.chan
 const channelJson = (c) => ({ ...c, youtube: { connected: youtube.connectedAs(c.id), channel: (youtube.loginOf(c.id) || {}).channel_title || null },
   films: store.projects().filter((p) => channelsLib.idOf(p) === c.id).length, ideas: store.ideas().filter((i) => channelsLib.idOf(i) === c.id && !i.project_id).length });
 r.get('/api/channels', (req, res) => json(res, channelsLib.list().map(channelJson)));
-r.post('/api/channels', async (req, res) => { try { json(res, channelJson(channelsLib.add(await jsonBody(req)))); } catch (e) { throw new HttpError(400, e.message); } });
+r.post('/api/channels', async (req, res) => { try { const c = channelsLib.add(await jsonBody(req)); if (c.autofill && c.autofill.enabled) require('./ideafill').fill(c.id).catch(() => {}); json(res, channelJson(c)); } catch (e) { throw new HttpError(400, e.message); } });
 r.put('/api/channels/:cid', async (req, res, { cid }) => { try { json(res, channelJson(channelsLib.update(cid, await jsonBody(req)))); } catch (e) { throw new HttpError(400, e.message); } });
+r.post('/api/channels/:cid/fill', async (req, res, { cid }) => { if (!channelsLib.exists(cid)) throw new HttpError(404, 'No such channel'); try { json(res, await require('./ideafill').fill(cid, { force: true })); } catch (e) { throw new HttpError(400, e.message); } });
 r.delete('/api/channels/:cid', (req, res, { cid }) => { try { channelsLib.remove(cid); json(res, { ok: true }); } catch (e) { throw new HttpError(400, e.message); } });
 
 r.get('/api/autopilot', (req, res) => json(res, autopilot.status(chParam(req))));

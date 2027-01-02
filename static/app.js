@@ -260,12 +260,33 @@ async function viewFilms() {
   let chSel = filmsChannel();
   if (chSel !== "all" && !CHANNELS.some((c) => c.id === chSel)) chSel = "all";
   const multi = CHANNELS.length > 1;
-  const main = shell("films", `<div class="top"><div class="grow"><h1>Films</h1></div>${multi ? `<select id="f-ch" class="sm" style="width:auto"><option value="all">📺 All channels</option>${CHANNELS.map((c) => `<option value="${esc(c.id)}" ${c.id === chSel ? "selected" : ""}>📺 ${esc(c.name)}</option>`).join("")}</select>` : ""}<button class="primary" id="new"></button></div>
+  const main = shell("films", `<div class="top"><div class="grow"><h1>Films</h1></div><input id="f-q" class="sm" placeholder="🔎 Search" style="max-width:200px"><button class="primary" id="new"></button></div>
+    ${multi ? `<div class="chrow" id="chrow"></div>` : ""}
     <div class="ftabs" id="ftabs">${FILM_TABS.map(([k, t]) => `<button data-k="${k}" class="${k === tab ? "on" : ""}">${t} <span class="n" data-n="${k}"></span></button>`).join("")}</div>
     <div class="sub" id="ftab-sub" style="margin:6px 0 14px"></div><div id="body"><div class="spin"></div></div>`);
   const all = await api("/api/projects");
-  const list = chSel === "all" ? all : all.filter((p) => (p.channel_id || "main") === chSel);
-  if ($("#f-ch")) $("#f-ch").onchange = (e) => { try { localStorage.setItem("filmsChannel", e.target.value); } catch (_) {} location.hash = `#/?tab=${filmsTab()}&channel=${e.target.value}`; viewFilms(); };
+  const inCh = (p) => chSel === "all" || (p.channel_id || "main") === chSel;
+  // channels as chips with their counts (needs you in yellow)
+  if (multi) {
+    const cnt = (f) => all.filter(f).length;
+    $("#chrow").innerHTML = [["all", "All channels"], ...CHANNELS.map((c) => [c.id, c.name])].map(([id, name]) => {
+      const mine = (p) => id === "all" || (p.channel_id || "main") === id;
+      const need = cnt((p) => mine(p) && (p.status === "awaiting_approval" || p.status === "error"));
+      return `<button class="chip ${id === chSel ? "on" : ""}" data-ch="${esc(id)}">📺 ${esc(name)} <span class="n">${cnt(mine)}</span>${need ? ` <span class="need">${need}</span>` : ""}</button>`;
+    }).join("");
+    $$("#chrow .chip").forEach((b) => (b.onclick = () => { try { localStorage.setItem("filmsChannel", b.dataset.ch); } catch (_) {} location.hash = `#/?tab=${filmsTab()}&channel=${b.dataset.ch}`; }));
+  }
+  const list = all.filter(inCh);
+  // sections, in the order you act on them
+  const future = (p) => p.youtube && p.youtube.publish_at && Date.parse(p.youtube.publish_at) > Date.now();
+  const SECTIONS = [
+    ["needs", "✋ Needs you", (p) => p.status === "awaiting_approval" || (p.status === "error" && !p.running)],
+    ["working", "⚙️ Working now", (p) => p.running],
+    ["scheduled", "🗓 Scheduled on YouTube", (p) => future(p)],
+    ["ready", "✅ Finished, not on YouTube yet", (p) => (p.status === "done" || p.stage === "done") && !(p.youtube && p.youtube.youtube_id)],
+    ["published", "▶ On YouTube", (p) => p.youtube && p.youtube.youtube_id],
+    ["paused", "⏸ Paused or not started", () => true],
+  ];
   const draw = (k) => {
     try { localStorage.setItem("filmsTab", k); } catch (_) {}
     const [, , sub, btn] = FILM_TABS.find((x) => x[0] === k);
@@ -274,27 +295,30 @@ async function viewFilms() {
     $("#new").textContent = btn;
     const pre = chSel !== "all" ? { channel_id: chSel } : {};
     $("#new").onclick = () => (k === "docs" ? newFilmModal(pre) : motionFilmModal({ ...pre, motion_format: k === "shorts" ? "short" : "long" }));
-    const rows = list.filter((p) => groupOf(p) === k);
+    const q = ($("#f-q").value || "").trim().toLowerCase();
+    const rows = list.filter((p) => groupOf(p) === k && (!q || `${p.title} ${p.topic || ""}`.toLowerCase().includes(q))).sort((a, b) => (b.updated || 0) - (a.updated || 0));
     const n = (f) => rows.filter(f).length;
     const body = $("#body");
     if (!rows.length) {
-      body.innerHTML = `<div class="card empty"><h2>No ${k === "docs" ? "documentaries" : k === "shorts" ? "Shorts" : "Motion Graphics videos"} yet</h2><p class="hint">${esc(sub)}</p><button class="primary" id="new2">${btn}</button>${list.length ? "" : ' <a class="btn" href="#/settings" style="margin-left:6px">Set up an AI provider first</a>'}</div>`;
+      body.innerHTML = `<div class="card empty"><h2>${q ? "Nothing matches your search" : `No ${k === "docs" ? "documentaries" : k === "shorts" ? "Shorts" : "Motion Graphics videos"} yet`}</h2><p class="hint">${esc(sub)}</p><button class="primary" id="new2">${btn}</button>${all.length ? "" : ' <a class="btn" href="#/settings" style="margin-left:6px">Set up an AI provider first</a>'}</div>`;
       $("#new2").onclick = () => $("#new").click();
       return;
     }
-    const needs = rows.filter((p) => p.status === "awaiting_approval" || (p.status === "error" && !p.running));
-    const other = rows.filter((p) => !needs.includes(p));
+    const used = new Set(), groups = SECTIONS.map(([id, title, f]) => { const g = rows.filter((p) => !used.has(p.id) && f(p)); g.forEach((p) => used.add(p.id)); return [id, title, g]; }).filter(([, , g]) => g.length);
+    const FOLD = 6;
     body.innerHTML = `<div class="stats">
-        <div class="card stat"><b>${rows.length}</b><span>${k === "shorts" ? "Shorts" : "Films"}</span></div>
+        <div class="card stat"><b style="color:#f2c66d">${n(SECTIONS[0][2])}</b><span>Need you</span></div>
         <div class="card stat"><b>${n((p) => p.running)}</b><span>Working now</span></div>
-        <div class="card stat"><b style="color:#f2c66d">${n((p) => p.status === "awaiting_approval")}</b><span>Need your approval</span></div>
+        <div class="card stat"><b>${n(future)}</b><span>Scheduled</span></div>
         <div class="card stat"><b style="color:var(--green)">${n((p) => p.youtube && p.youtube.youtube_id)}</b><span>On YouTube</span></div></div>
-      ${needs.length ? `<h3 class="fsec">Needs you</h3><div class="grid">${needs.map(filmCard).join("")}</div><h3 class="fsec">All</h3>` : ""}
-      <div class="grid">${other.map(filmCard).join("")}</div>`;
-    $$(".film", body).forEach((c) => (c.onclick = () => (location.hash = `#/films/${c.dataset.id}`)));
+      ${groups.map(([id, title, g]) => `<h3 class="fsec">${title} <span class="n">${g.length}</span></h3><div class="grid" data-sec="${id}">${g.slice(0, id === "published" || id === "paused" ? FOLD : 99).map(filmCard).join("")}</div>${(id === "published" || id === "paused") && g.length > FOLD ? `<button class="sm ghost more" data-more="${id}">Show all ${g.length}</button>` : ""}`).join("")}`;
+    const bind = () => $$(".film", body).forEach((c) => (c.onclick = () => (location.hash = `#/films/${c.dataset.id}`)));
+    bind();
+    $$("[data-more]", body).forEach((b) => (b.onclick = () => { const g = groups.find(([id]) => id === b.dataset.more)[2]; $(`[data-sec="${b.dataset.more}"]`, body).innerHTML = g.map(filmCard).join(""); b.remove(); bind(); }));
   };
   for (const [k] of FILM_TABS) $(`[data-n="${k}"]`).textContent = list.filter((p) => groupOf(p) === k).length || "";
   $$("#ftabs button").forEach((b) => (b.onclick = () => draw(b.dataset.k)));
+  let qt; $("#f-q").oninput = () => { clearTimeout(qt); qt = setTimeout(() => draw(filmsTab()), 200); };
   draw(tab);
 }
 
@@ -1333,7 +1357,7 @@ async function drawIdeas() {
   const firstLine = (n) => String(n || "").replace(/^\s*(Topic|Notes?):\s*/i, "").split("\n").find((l) => l.trim()) || "";
   const card = (i) => `<div class="idea${i.dup_of ? " dup" : ""}" draggable="true" data-id="${i.id}">
       ${i.queue ? `<div class="qn">#${i.queue.n}${i.queue.slot ? ` · 🤖 ${esc(day(i.queue.slot))}` : ""}</div>` : ""}
-      <b>${i.film_type === "motion" ? (i.motion_format === "short" ? "📱 " : "🎨 ") : ""}${esc(i.title)}</b>${CHANNELS && CHANNELS.length > 1 && (i.channel_id || "main") !== "main" ? `<div class="when">📺 ${esc(chName(i.channel_id))}</div>` : ""}${i.notes ? `<p>${esc(firstLine(i.notes).slice(0, 140))}</p>` : ""}
+      <b>${i.auto === "trends" ? '<span title="Added from today\'s trends">🔥 </span>' : ""}${i.film_type === "motion" ? (i.motion_format === "short" ? "📱 " : "🎨 ") : ""}${esc(i.title)}</b>${CHANNELS && CHANNELS.length > 1 && (i.channel_id || "main") !== "main" ? `<div class="when">📺 ${esc(chName(i.channel_id))}</div>` : ""}${i.notes ? `<p>${esc(firstLine(i.notes).slice(0, 140))}</p>` : ""}
       ${i.publish_date ? `<div class="when">📅 ${esc(i.publish_date)}</div>` : ""}
       ${i.film ? `<div class="when film">🎞 #${i.film.id} · ${esc(FILM[i.film.status] || i.film.status)}${i.film.publish_at ? ` · ▶ ${esc(new Date(i.film.publish_at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))}` : ""}</div>` : ""}
       ${i.dup_of ? `<div class="when warn">⚠ similar to “${esc(i.dup_of.title.slice(0, 50))}”</div>` : ""}</div>`;
@@ -1587,10 +1611,11 @@ async function channelsPane(box) {
         <span>${c.youtube.connected ? `<span class="pill done">YouTube: ${esc(c.youtube.channel || "connected")}</span>` : '<span class="pill stopped">YouTube not connected</span>'}</span></div>
       <div class="hint">${esc(c.niche || (c.main ? "Your existing channel (name, language and style come from Settings → Channel)." : "No niche written yet."))}</div>
       <div class="hint">Makes: ${MK.filter(([k]) => c.makes[k]).map(([, t]) => t).join(" · ") || "nothing"} · ${esc(c.language || "channel language")} · ${c.films} film${c.films === 1 ? "" : "s"} · ${c.ideas} idea${c.ideas === 1 ? "" : "s"} waiting</div>
+      <div class="hint">🔥 Trending topics: ${c.autofill && c.autofill.enabled ? `on: keeps at least ${c.autofill.keep} ideas in each queue, topped up from today's trends every few hours` : "off (edit the channel to turn it on)"}</div>
       <div class="btnrow"><button class="sm" data-ched="${esc(c.id)}">✎ Edit</button>
         ${c.main ? "" : c.youtube.connected ? `<button class="sm" data-chdis="${esc(c.id)}">Disconnect YouTube</button>` : `<button class="sm primary" data-chcon="${esc(c.id)}">Connect YouTube</button>`}
         ${c.main || c.makes.documentary || c.makes.motion ? `<a class="btn sm" href="#/settings/autopilot" data-chap="${esc(c.id)}">🛫 Films autopilot</a>` : ""}${c.main || c.makes.shorts ? `<a class="btn sm" href="#/settings/shorts" data-chsh="${esc(c.id)}">📱 Shorts schedule</a>` : ""}
-        <a class="btn sm" href="#/?channel=${esc(c.id)}">Films</a>
+        <a class="btn sm" href="#/?channel=${esc(c.id)}">Films</a><button class="sm" data-chfill="${esc(c.id)}" title="Add trending topics in this channel's niche to its queue now">🔥 Fill queue now</button>
         ${c.main ? "" : `<button class="sm danger" data-chdel="${esc(c.id)}">Remove</button>`}</div></div>`).join("")}
     <div class="btnrow"><button class="primary" id="ch-add">＋ Add a channel</button></div>`;
   $("#ch-add", box).onclick = () => channelModal(null, box);
@@ -1598,6 +1623,13 @@ async function channelsPane(box) {
   $$("[data-chcon]", box).forEach((b) => (b.onclick = (e) => act(e.target, async () => { const r = await api(`/api/youtube/connect?account=${encodeURIComponent(b.dataset.chcon)}`); location.href = r.url; })));
   $$("[data-chdis]", box).forEach((b) => (b.onclick = (e) => act(e.target, async () => { if (!confirm("Disconnect this channel's YouTube?")) return; await api("/api/youtube/disconnect", { method: "POST", body: { account: b.dataset.chdis } }); channelsPane(box); })));
   $$("[data-chap]", box).forEach((a) => (a.onclick = () => { AP_CH = a.dataset.chap; }));
+  $$("[data-chfill]", box).forEach((b) => (b.onclick = (e) => act(e.target, async () => {
+    e.target.innerHTML = '<span class="spin"></span> Reading trends…';
+    const r = await api(`/api/channels/${encodeURIComponent(b.dataset.chfill)}/fill`, { method: "POST" });
+    const errs = r.lines.filter((x) => x.error).map((x) => x.error);
+    toast(r.added ? `Added ${r.added} trending idea${r.added > 1 ? "s" : ""} to the queue` : errs.length ? errs[0] : "The queue already has enough ideas", !r.added && errs.length);
+    channelsPane(box);
+  })));
   $$("[data-chsh]", box).forEach((a) => (a.onclick = () => { SH_CH = a.dataset.chsh; }));
   $$("[data-chdel]", box).forEach((b) => (b.onclick = (e) => act(e.target, async () => {
     const c = list.find((x) => x.id === b.dataset.chdel);
@@ -1620,6 +1652,9 @@ async function channelModal(c, box) {
     <div class="row">${c.main ? "" : `<div><label>Video language</label><select id="c-lang">${["Hinglish", "Hindi", "English"].map((l) => `<option ${l === c.language ? "selected" : ""}>${l}</option>`).join("")}</select></div>`}
       <div><label>Motion Graphics theme</label><select id="c-theme"><option value="">Vary between films</option>${Object.keys(ms.theme_colors || {}).map((t) => `<option value="${t}" ${t === c.theme ? "selected" : ""}>${esc((ms.theme_colors[t] || {}).name || t)}</option>`).join("")}<option value="channel" ${c.theme === "channel" ? "selected" : ""}>This channel's colours</option></select></div>
       <div><label>Telegram alerts</label><select id="c-alerts"><option value="important">Important only</option><option value="all">Everything</option><option value="off">Off (approvals still come)</option></select></div></div>
+    <div class="box" style="margin-top:12px"><label class="check"><input type="checkbox" id="c-fill" ${(c.autofill || { enabled: isNew }).enabled ? "checked" : ""}> 🔥 Keep the ideas queue filled with trending topics in this niche</label>
+      <div class="row" style="align-items:end"><div><label for="c-keep">At least this many ideas in each queue</label><input id="c-keep" type="number" min="1" max="30" value="${esc((c.autofill || {}).keep || 6)}"></div>
+      <div class="hint">Every few hours, when fewer ideas wait, the AI reads today's Google Trends, Google News and Wikipedia and adds the topics that fit the niche (marked 🔥 in Ideas). You can edit, reorder or delete them.</div></div></div>
     <label class="check" style="margin-top:10px"><input type="checkbox" id="c-brand-on" ${c.brand ? "checked" : ""}> Own colours for this channel</label>
     <div class="mo-colors">${COLS.map(([k, t]) => `<label><input type="color" data-cc="${k}" value="${esc(br[k] || base[k] || "#888888")}"> ${t}</label>`).join("")}</div>
     <label style="margin-top:10px">Narration voice</label>
@@ -1643,7 +1678,8 @@ async function channelModal(c, box) {
     $("#c-save", m).onclick = (e) => act(e.target, async () => {
       const body = { makes: Object.fromEntries($$("[data-mk]", m).map((i) => [i.dataset.mk, i.checked])), theme: $("#c-theme", m).value, alerts: $("#c-alerts", m).value,
         brand: $("#c-brand-on", m).checked ? Object.fromEntries($$("[data-cc]", m).map((i) => [i.dataset.cc, i.value])) : null,
-        voice: $("#c-vprov", m).value ? { provider: $("#c-vprov", m).value, voice: $("#c-voice", m).value } : null };
+        voice: $("#c-vprov", m).value ? { provider: $("#c-vprov", m).value, voice: $("#c-voice", m).value } : null,
+        autofill: { enabled: $("#c-fill", m).checked, keep: +$("#c-keep", m).value || 6 } };
       if (!c.main) Object.assign(body, { name: $("#c-name", m).value, niche: $("#c-niche", m).value, language: $("#c-lang", m).value });
       if ($("#c-footer", m)) body.footer = $("#c-footer", m).value;
       if (!Object.values(body.makes).some(Boolean)) throw new Error("Tick at least one thing the channel makes");

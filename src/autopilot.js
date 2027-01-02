@@ -377,6 +377,7 @@ function haveLock() { // one process only (cPanel can run several)
 }
 async function tick(now = new Date()) {
   if (!haveLock()) return;
+  require('./ideafill').tick().catch(() => {}); // channels with auto-fill: top up their ideas queues from today's trends
   const agent = require('./agent');
   for (const p of active()) {
     const ap = p.autopilot || {};
@@ -496,4 +497,4 @@ function dueSoon(minutes = 30) {
   }
   return store.projects().some((p) => p.autopilot && p.status !== 'done' && p.status !== 'error' && !p.autopilot_gave_up);
 }
-module.exports = { publishTimes, shortsStatus, saveShorts, shortsSettings, queue, dueSoon, nextPublishSlot, start, tick, runNow, status, save, settings, dueSlot, nextRun, onEvent, _uploadNow: uploadNow };
+module.exports = { queuedIdeas, publishTimes, shortsStatus, saveShorts, shortsSettings, queue, dueSoon, nextPublishSlot, start, tick, runNow, status, save, settings, dueSlot, nextRun, onEvent, _uploadNow: uploadNow };

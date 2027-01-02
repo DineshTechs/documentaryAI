@@ -6,7 +6,7 @@
 const H_ = require('./helpers');
 const { cl, lerp, out, io, back, s, bg, rr, tx, width, fit, words, label, chip, popIn, note, stagger, inr } = H_;
 const { layoutOf, sceneColors } = require('./layout');
-const { icon } = require('./icons');
+const { icon, guessIcon } = require('./icons');
 const { font } = require('./fonts');
 
 // ---------------------------------------------------------------- shared pieces
@@ -57,7 +57,8 @@ function hook(c, d, t, D, th) {
   const L = layoutOf(c), col = colors(c, d, th);
   if (col.key === 'y') sunburst(c, L, t, th.burst);
   const hi = Object.fromEntries((d.highlight || []).map((k) => [k, col.accent]));
-  const v = d.visual || { type: 'note', value: '100' };
+  // no visual given: an icon that fits the words (the ₹ note only when a scene asks for it)
+  const v = d.visual || { type: 'icon', icon: guessIcon(`${d.headline || ''} ${d.sub || ''} ${d.bottom || ''}`) };
   const change = D * 0.35;
   if (L.tall) {
     const b = fit(c, d.headline, L.w, { size: 128 * L.u, minSize: 60 * L.u, maxLines: 4, maxH: L.h * 0.34 });
@@ -391,7 +392,9 @@ function closing(c, d, t, D, th) {
   if (col.key === 'y') sunburst(c, L, t, th.burst);
   const bottom = footnote(c, L, footText(d), t, col, 1.2);
   const sb = d.sub ? fit(c, d.sub, L.tall ? L.w : L.w * 0.86, { size: (L.tall ? 72 : 56) * L.u, minSize: 36 * L.u, maxLines: 2 }) : null;
-  const ih = d.icon || th.character === 'note' ? (L.tall ? 320 : 170) * L.u : 0;
+  const noteChar = d.value != null && d.value !== '' && th.character === 'note'; // the ₹ note only when asked for (a value on it)
+  const ic = d.icon || (noteChar ? null : guessIcon(`${d.takeaway || ''} ${d.sub || ''}`)); // no icon given: one that fits the words
+  const ih = (L.tall ? 320 : 170) * L.u;
   const ctaH = d.cta ? (L.tall ? 180 : 130) * L.u : 0;
   const room = bottom - L.y0 - ih - (ih ? 40 * L.u : 0) - (sb ? sb.lineH * sb.lines.length + 30 * L.u : 0) - ctaH - 40 * L.u;
   const b = fit(c, d.takeaway, L.tall ? L.w : L.w * 0.86, { size: (L.tall ? 104 : 90) * L.u, minSize: 40 * L.u, maxLines: 5, maxH: Math.min(L.h * 0.42, room) });
@@ -399,8 +402,8 @@ function closing(c, d, t, D, th) {
   let y = Math.max(L.y0 + 40 * L.u, L.cy - blockH / 2 - 30 * L.u);
   if (ih) {
     const p = back(s(t, 0.3, 0.5));
-    if (d.icon) icon(c, d.icon, L.cx, y + ih / 2, ih * p, th, t);
-    else note(c, L.cx, y + ih / 2, (ih / 520) * p, Math.sin(t * 5) * 0.03, 1, t, th, d.value || '100', true);
+    if (ic) icon(c, ic, L.cx, y + ih / 2, ih * p, th, t);
+    else note(c, L.cx, y + ih / 2, (ih / 520) * p, Math.sin(t * 5) * 0.03, 1, t, th, String(d.value), true);
     y += ih + 40 * L.u;
   }
   y = words(c, b, L.cx, y + b.size, col.text, t, 0.6, 'center');

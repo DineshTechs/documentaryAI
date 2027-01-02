@@ -21,7 +21,7 @@ function mainChannel() {
   const prof = store.getSetting('channel', {}) || {};
   const r = raw().main || {};
   return { id: MAIN, main: true, name: prof.name || r.name || 'Main channel', niche: r.niche || prof.style || '', makes: r.makes || { documentary: true, motion: true, shorts: true },
-    language: prof.language || '', theme: r.theme || '', brand: r.brand || null, voice: r.voice || null, alerts: r.alerts || 'important', profile: prof };
+    language: prof.language || '', theme: r.theme || '', brand: r.brand || null, voice: r.voice || null, alerts: r.alerts || 'important', autofill: r.autofill || { enabled: false, keep: 6 }, profile: prof };
 }
 function list() { return [mainChannel(), ...raw().list.map(normalize)]; }
 function normalize(c) {
@@ -54,6 +54,8 @@ function clean(b, cur = {}) {
     n.voice = v && v.provider ? { provider: String(v.provider).slice(0, 30), voice: String(v.voice || '').slice(0, 120) } : null;
   }
   if (b.alerts != null && ['all', 'important', 'off'].includes(b.alerts)) n.alerts = b.alerts;
+  // keep the ideas queue filled with trending topics in the niche (src/ideafill.js)
+  if (b.autofill && typeof b.autofill === 'object') n.autofill = { enabled: !!b.autofill.enabled, keep: Math.max(1, Math.min(30, Math.round(+b.autofill.keep || 6))) };
   return n;
 }
 function add(b) {
@@ -62,7 +64,7 @@ function add(b) {
   if (!name) throw new Error('Give the channel a name');
   let id = slug(name) || 'ch';
   if (id === MAIN || get(id)) id = `${id}-${crypto.randomBytes(2).toString('hex')}`;
-  const c = clean(b, { id, name, created: Date.now() });
+  const c = clean({ autofill: { enabled: true, keep: 6 }, ...b }, { id, name, created: Date.now() }); // new channels fill their queue from trends by default
   r.list = [...r.list, c];
   saveRaw(r);
   return get(id);

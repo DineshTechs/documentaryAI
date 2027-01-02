@@ -448,3 +448,12 @@ label.follow input { margin: 0; }
 .ch-card { margin-bottom: 12px; }
 .ch-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .ch-head h3 { margin: 0; }
+
+/* Films: channel chips and sections */
+.chrow { display: flex; gap: 8px; flex-wrap: wrap; margin: 4px 0 10px; }
+.chip { border-radius: 999px; padding: 6px 12px; font-size: 14px; background: var(--panel2); border: 1px solid var(--line); color: var(--muted); }
+.chip.on { color: var(--text); border-color: var(--amber); background: rgba(246, 179, 25, .1); }
+.chip .n { color: var(--dim); font-size: 12px; margin-left: 2px; }
+.chip .need { background: #f2c66d; color: #1b1a3a; border-radius: 999px; padding: 0 6px; font-size: 11px; font-weight: 700; }
+.fsec .n { color: var(--dim); font-size: 12px; margin-left: 4px; }
+.more { margin: 8px 0 4px; }

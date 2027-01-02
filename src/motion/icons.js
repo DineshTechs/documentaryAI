@@ -127,4 +127,19 @@ function icon(c, name, x, y, size, th, t = 0, rot = 0) {
   const fn = ICONS[has(name) ? name : 'bulb'];
   c.save(); c.translate(x, y); if (rot) c.rotate(rot); c.scale(size / 200, size / 200); R(c); fn(c, th, t); c.restore();
 }
-module.exports = { icon, NAMES, has };
+// an icon that fits some words (a scene with no picture of its own): never the ₹ note unless it is about money
+const GUESS = [
+  [/₹|rupa?y|rupee|paisa|paise|\bprice|kharch|cost|kimat|keemat|salary|\bemi\b|\bloan|interest|byaaj|tax|gst|budget|mehngai|inflation/i, 'coin'],
+  [/\bgold\b|\bsona\b|सोना/i, 'gold'], [/plane|flight|crash|vimaan|विमान|aircraft/i, 'plane'], [/\btrain|rail/i, 'train'],
+  [/army|fauj|sainik|war\b|yuddh|border|azad hind|\bina\b|flag|jhanda|desh|nation|independence|azadi/i, 'flag'],
+  [/world|duniya|globe|country|countries|kashmir|map|\bloc\b|china|pakistan/i, 'globe'],
+  [/\bai\b|phone|mobile|digital|internet|deepfake|computer|online|app\b/i, 'phone'],
+  [/school|padhai|student|exam|shiksha/i, 'school'], [/bank|\brbi\b|\bfd\b/i, 'bank'], [/factory|industry|company|udyog/i, 'factory'],
+  [/book|history|itihaas|commission|report|file|documents?|law|kanoon|constitution/i, 'book'],
+  [/\b1[0-9]{3}\b|\b20[0-9]{2}\b|saal|year|date|taarikh|calendar/i, 'calendar'], [/clock|time|samay|minute|hour|ghante/i, 'clock'],
+  [/house|ghar|makaan|property/i, 'house'], [/\bcar\b|gaadi|vehicle/i, 'car'], [/chai|tea/i, 'chai'], [/petrol|diesel|fuel|oil/i, 'fuel'],
+  [/wheat|gehu|farm|kisan|crop|food|khana/i, 'wheat'], [/health|heart|dil|hospital|doctor/i, 'heart'], [/people|log|population|aabadi|person/i, 'person'],
+  [/danger|warning|scam|ghotala|fraud|khatra|alert/i, 'warning'],
+];
+function guessIcon(text) { const t = String(text || ''); const hit = GUESS.find(([re]) => re.test(t)); return hit ? hit[1] : 'bulb'; }
+module.exports = { icon, NAMES, has, guessIcon };

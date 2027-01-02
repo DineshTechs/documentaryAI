@@ -79,6 +79,13 @@ bad.scenes[5].narration = 'Abhi khareed lo ye fund, pakka return milega.';
   const ca = script.check(short, { format: 'short', language: 'Hinglish', category: 'money', duration_s: 50, auto: true });
   const cf = script.check(short, { format: 'short', language: 'Hinglish', category: 'money', duration_s: 50 });
   assert(!ca.errors.some((e) => /narration is only/.test(e)) && cf.errors.some((e) => /narration is only/.test(e)), 'auto length: a short, complete Short is fine; with a fixed 50 s it is refused');
+  // the ₹ note is for money only: a history hook with a note gets an icon that fits, the note character goes
+  const hn = JSON.parse(JSON.stringify(good));
+  hn.scenes[0] = { template: 'hook', data: { headline: 'Netaji ki plane crash mein death hui thi ya nahi?', visual: { type: 'note', value: '100' }, bg: 'y' }, narration: 'Netaji ki plane crash mein death hui thi ya nahi?', voice: 'नेताजी की प्लेन क्रैश में मौत हुई थी या नहीं?' };
+  const hr = script.check(hn, { format: 'short', language: 'Hinglish', category: 'history', duration_s: 40, auto: true });
+  assert(JSON.stringify(hr.plan.scenes[0].data.visual) === '{"type":"icon","icon":"plane"}', 'no ₹ note on a history scene: an icon that fits (plane)');
+  const mr = script.check(JSON.parse(JSON.stringify(good)), { format: 'short', language: 'Hinglish', category: 'money', duration_s: 30 });
+  assert(mr.plan.scenes[0].data.visual.type === 'note', 'money scenes keep the ₹ note');
   console.log('MOTION SCRIPT OK');
   process.exit(0);
 })().catch((e) => { console.error('FAIL', e); process.exit(1); });

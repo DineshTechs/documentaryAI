@@ -31,9 +31,9 @@ const SPEECH_RATE = { Hinglish: 2.5, Hindi: 2.4, English: 2.6 }; // words per se
 // ---------------------------------------------------------------- the prompt
 function templateGuide() {
   return `TEMPLATES (fields; "?" = optional; numbers in [] are max characters):
-1 hook: headline[60], highlight?: [word positions, 0-based, max 4], sub?[50], bottom?[40], visual?: {type: "note"|"icon", icon?, value?[6] (₹ value on the note character), value_after?[6] (the note shrinks to this)}
+1 hook: headline[60], highlight?: [word positions, 0-based, max 4], sub?[50], bottom?[40], visual?: {type: "note"|"icon", icon?, value?[6] (₹ value on the note character), value_after?[6] (the note shrinks to this)}. The ₹ note is ONLY for money topics; for anything else use an "icon" that shows the subject (plane, flag, globe, book, calendar …)
 2 quantity: title?[50], chip_before?[16], chip_after?[16], icon, from (0-20), to (0-20, different), unit?[12], left_label?[20]   (a grid of icons grows or shrinks)
-3 line_chart: title[50], subtitle?[60], points: 2-8 × {x[10], y (number)}, prefix?[4] (e.g. "₹"), suffix?[14], highlight?: [point indexes], character?: true (the note rides the line)
+3 line_chart: title[50], subtitle?[60], points: 2-8 × {x[10], y (number)}, prefix?[4] (e.g. "₹"), suffix?[14], highlight?: [point indexes], character?: true (the ₹ note rides the line: money topics only)
 4 bar_compare: title[50], subtitle?[60], bars: 2-4 × {label[22], value (number), tone?: "bad"|"good"|"neutral"}, prefix?, suffix?
 5 formula: title[50], terms: 2-5 × {text[10], sub?[16]} (numbers and operators ÷ × + − as separate terms), result[18], result_sub?[40]
 6 timeline: title[50], events: 3-6 × {date[12], text[48]}
@@ -81,7 +81,7 @@ HOW TO WRITE IT
 
 ${templateGuide()}
 
-A GOOD EXAMPLE (the channel's reference Short; copy its quality, not its topic):
+A GOOD EXAMPLE (the channel's reference Short, about money; copy its quality, NOT its topic, its ₹ note or its numbers):
 {"scenes":[
  {"template":"hook","data":{"headline":"Aapka ₹100 chhota ho raha hai.","highlight":[1],"bottom":"Bina kharch kiye.","visual":{"type":"note","value":"100","value_after":"{v[1]}"},"bg":"y"},"narration":"Aapka sau ka note chhota ho raha hai. Bina kharch kiye.","calc":[{"id":"v","fn":"inflation_value","args":{"amount":100,"rate":6,"years":[0,12]}}]},
  {"template":"quantity","data":{"chip_before":"AAJ","chip_after":"12 SAAL BAAD","icon":"chai","from":"=a","to":"=b","unit":"chai","left_label":"₹100 =","example":"chai ₹10, mehngai 6%","bg":"paper"},"narration":"Aaj sau rupaye mein {a} chai. Baarah saal baad? Sirf {b}. Note wahi, chai aadhi.","voice":"आज सौ रुपये में {a} चाय। बारह साल बाद? सिर्फ़ {b}। नोट वही, चाय आधी।","calc":[{"id":"p","fn":"future_price","args":{"price":10,"rate":6,"years":[12]}},{"id":"a","fn":"how_many","args":{"budget":100,"price":10}},{"id":"b","fn":"how_many","args":{"budget":100,"price":"=p[0]"}}]},
@@ -206,6 +206,14 @@ function check(raw, o) {
     if (factual && !srcs.length && !isExample && !calcOnly && !['hook', 'closing'].includes(scene.template)) warnings.push(`${where}: shows figures or dates without a source URL; add a source or mark it as an example`);
     if (scene.template === 'fact_card' && !srcs.length && !isExample) warnings.push(`${where}: fact card without a source URL`);
     if (Array.isArray(scene.calc) && scene.calc.length && !isExample && o.category === 'money') warnings.push(`${where}: calculated figures, check the assumptions are labelled (example: true)`);
+    // the ₹ note character only belongs to money: on any other scene it becomes an icon that fits the words
+    const moneyish = o.category === 'money' || /₹|rupa?y|rupee|paisa|paise|\bprice|kharch|\bcost|keemat|kimat|salary|\bemi\b|\bloan|interest|byaaj|\btax|\bgst|budget|mehngai|inflation|mahangai/i.test(`${scene.narration} ${JSON.stringify(scene.data || {})}`);
+    if (!moneyish && scene.data) {
+      const guess = require('./icons').guessIcon(`${scene.narration} ${JSON.stringify(scene.data)}`);
+      if (scene.data.visual && scene.data.visual.type === 'note') scene.data = { ...scene.data, visual: { type: 'icon', icon: scene.data.visual.icon || guess } };
+      if (scene.data.character) { const { character, ...rest } = scene.data; scene.data = rest; }
+      if (scene.template === 'closing' && scene.data.value != null) { const { value, ...rest } = scene.data; scene.data = { ...rest, icon: rest.icon || guess }; }
+    }
     scenes.push({ ...scene, voice, sources: srcs, flags: [] });
   });
   if (scenes.length) {

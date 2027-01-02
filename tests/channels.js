@@ -78,6 +78,21 @@ const assert = (c, m) => { if (!c) { console.error('FAIL:', m); process.exit(1);
   store.setSetting(`youtube_ch_${pe.id}`, { refresh_token: 'r2', access_token: 'PAISA', expires_at: Date.now() / 1000 + 999, channel_title: 'Paisa Explained' });
   assert((await youtube.accessToken(pe.id)) === 'PAISA' && youtube.connectedAs(pe.id), "the channel's own login is used");
 
+  // auto-fill: the queues of a channel are topped up from today's trends, in its niche, never repeating
+  const T = require('../src/trends');
+  T.googleTrends = async () => [{ title: 'RBI repo rate', news: ['RBI keeps repo rate'] }, { title: 'IPL auction', news: [] }];
+  T.googleNews = async () => [{ title: 'Petrol price cut by ₹2' }]; T.wikipediaTop = async () => [{ title: 'Inflation' }];
+  let asked = '';
+  llm.chat = async (pr, m, sys, msgs) => { asked = msgs[0].text || msgs[0].content || ''; return { text: JSON.stringify({ ideas: [{ title: 'Repo rate badla, aapki EMI kitni badli?', notes: 'EMI maths', why_now: 'RBI repo rate', category: 'money' }, { title: 'Credit card ka jaal', notes: 'dup' }, { title: 'Petrol ₹2 sasta: kiska kitna?', notes: 'breakdown', why_now: 'price cut' }] }), usage: {} }; };
+  assert(pe.autofill.enabled && pe.autofill.keep === 6 && !channels.get('main').autofill.enabled, 'new channels fill their queue from trends by default (main: off)');
+  const fr = await require('../src/ideafill').fill(pe.id, { force: true });
+  const added = store.ideas().filter((i) => i.auto === 'trends' && i.channel_id === pe.id);
+  assert(fr.added === 2 && fr.lines.length === 2 && added.every((i) => i.film_type === 'motion' && ['short', 'long'].includes(i.motion_format)), `auto-fill added ${fr.added} Motion Graphics ideas for this channel (it checks both of its queues: long videos and Shorts)`);
+  assert(!added.some((i) => i.title === 'Credit card ka jaal'), 'an idea already made or queued is not added again');
+  assert(/everyday money in numbers/.test(asked) && /RBI repo rate/.test(asked) && /Petrol price cut/.test(asked), "the AI gets the channel's niche and today's trend lists");
+  const again = await require('../src/ideafill').fill(pe.id);
+  assert(again.lines.every((x) => x.later || x.added === 0), 'not filled again within a few hours');
+
   // the web API
   require('../src/server').listen(8792, '127.0.0.1');
   await new Promise((r) => setTimeout(r, 300));
