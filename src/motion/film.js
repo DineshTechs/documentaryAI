@@ -33,10 +33,11 @@ const voiceSig = (plan) => sig([plan.language, (plan.scenes || []).map((s) => [s
 const isMotion = (p) => !!p && p.kind === 'motion';
 // motion settings (Settings → Motion graphics): default language and theme, and your channel's own colours ("channel" theme)
 const settings = () => ({ language: 'Hinglish', theme: '', brand: null, ...(store.getSetting('motion', {}) || {}) });
-function themeNames() { const L = require('./layout'); return [...Object.keys(L.THEMES), ...(settings().brand ? ['channel'] : [])]; }
+const brandNow = () => require('../channels').brand() || settings().brand; // the film's channel colours, else Settings → Motion graphics
+function themeNames() { const L = require('./layout'); return [...Object.keys(L.THEMES), ...(brandNow() ? ['channel'] : [])]; }
 function applyTheme(plan, name) {
   const L = require('./layout');
-  if (name === 'channel' && settings().brand) { plan.theme = 'channel'; plan.theme_custom = { ...L.THEMES.classic, ...settings().brand, name: 'Channel' }; }
+  if (name === 'channel' && brandNow()) { plan.theme = 'channel'; plan.theme_custom = { ...L.THEMES.classic, ...brandNow(), name: 'Channel' }; }
   else if (L.THEMES[name]) { plan.theme = name; delete plan.theme_custom; }
   return plan;
 }
@@ -160,7 +161,7 @@ function start(pid) {
   const p = store.getProject(pid);
   if (!isMotion(p)) throw new Error('Not a motion film');
   if (isRunning(pid)) return 'already running';
-  run(pid).catch(() => {});
+  require('../channels').run(p.channel_id, () => run(pid)).catch(() => {});
   return 'started';
 }
 
@@ -221,7 +222,7 @@ function editorState(p) {
     stills, stills_at: fs.existsSync(path.join(root, F.sheet)) ? fs.statSync(path.join(root, F.sheet)).mtimeMs : 0,
     job: job && { state: job.state, progress: job.progress, step: job.step, error: job.error },
     schema: Object.fromEntries(Object.entries(S.TEMPLATES).map(([k, defs]) => [k, Object.fromEntries(Object.entries(defs).map(([f, d]) => [f, { type: d.type, opt: !!d.opt, max: d.max, values: d.values }]))])),
-    icons: S.ICON_NAMES, themes: themeNames(), theme_colors: { ...L.THEMES, ...(settings().brand ? { channel: { ...L.THEMES.classic, ...settings().brand, name: 'Channel colours' } } : {}) }, stage: p.stage, status: p.status, running: isRunning(p.id),
+    icons: S.ICON_NAMES, themes: themeNames(), theme_colors: { ...L.THEMES, ...(brandNow() ? { channel: { ...L.THEMES.classic, ...brandNow(), name: 'Channel colours' } } : {}) }, stage: p.stage, status: p.status, running: isRunning(p.id),
   };
 }
 

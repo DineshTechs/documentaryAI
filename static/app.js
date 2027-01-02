@@ -249,23 +249,31 @@ function filmCard(p) {
   return `<div class="card film" data-id="${p.id}">
       <div style="display:flex;justify-content:space-between;gap:8px;align-items:start"><h3>${esc(p.title)}</h3><span class="pill ${p.running ? "running" : p.status}">${statusLabel(p.running ? "running" : p.status)}</span></div>
       <div class="topic">${esc(p.topic || "")}</div>${miniSteps(p.stage, p.kind)}
-      <div class="hint" style="display:flex;justify-content:space-between;gap:6px"><span>Stage: <b style="color:var(--text)">${p.stage}</b> · ${p.duration_s}s${p.kind === "motion" ? ` · ${esc((p.motion || {}).category || "")}` : ` · ${esc(p.look)}`}</span><span>${p.kind !== "motion" && p.aspect === "9:16" ? '<span class="tag">older type</span> ' : ""}${p.language && p.language !== "English" ? `<span class="tag">${esc(p.language)}</span> ` : ""}${p.autopilot ? '<span class="tag" title="Made by Autopilot">🛫</span> ' : ""}${p.usage && p.usage.calls ? `💰 ${costLabel(p.usage)} · ` : ""}${p.eta && p.stage !== "done" && p.status !== "done" && p.status !== "new" ? `⏱ ≈ ${fmtDur(p.eta.left_s)} left · ` : ""}${ago(p.updated)}</span></div>
+      <div class="hint" style="display:flex;justify-content:space-between;gap:6px"><span>Stage: <b style="color:var(--text)">${p.stage}</b> · ${p.duration_s}s${p.kind === "motion" ? ` · ${esc((p.motion || {}).category || "")}` : ` · ${esc(p.look)}`}</span><span>${CHANNELS && CHANNELS.length > 1 ? `<span class="tag" title="Channel">📺 ${esc(chName(p.channel_id))}</span> ` : ""}${p.kind !== "motion" && p.aspect === "9:16" ? '<span class="tag">older type</span> ' : ""}${p.language && p.language !== "English" ? `<span class="tag">${esc(p.language)}</span> ` : ""}${p.autopilot ? '<span class="tag" title="Made by Autopilot">🛫</span> ' : ""}${p.usage && p.usage.calls ? `💰 ${costLabel(p.usage)} · ` : ""}${p.eta && p.stage !== "done" && p.status !== "done" && p.status !== "new" ? `⏱ ≈ ${fmtDur(p.eta.left_s)} left · ` : ""}${ago(p.updated)}</span></div>
       ${p.youtube && p.youtube.youtube_id ? `<div class="hint" style="color:var(--green);margin-top:6px">▶ youtu.be/${esc(p.youtube.youtube_id)}</div>` : p.youtube && p.youtube.publish_at ? `<div class="hint" style="margin-top:6px">🗓 scheduled ${esc(new Date(p.youtube.publish_at).toLocaleString())}</div>` : ""}
     </div>`;
 }
+function filmsChannel() { const q = new URLSearchParams(location.hash.split("?")[1] || "").get("channel"); if (q) return q; try { return localStorage.getItem("filmsChannel") || "all"; } catch (_) { return "all"; } }
 async function viewFilms() {
   const tab = filmsTab();
-  const main = shell("films", `<div class="top"><div class="grow"><h1>Films</h1></div><button class="primary" id="new"></button></div>
+  await loadChannels();
+  let chSel = filmsChannel();
+  if (chSel !== "all" && !CHANNELS.some((c) => c.id === chSel)) chSel = "all";
+  const multi = CHANNELS.length > 1;
+  const main = shell("films", `<div class="top"><div class="grow"><h1>Films</h1></div>${multi ? `<select id="f-ch" class="sm" style="width:auto"><option value="all">📺 All channels</option>${CHANNELS.map((c) => `<option value="${esc(c.id)}" ${c.id === chSel ? "selected" : ""}>📺 ${esc(c.name)}</option>`).join("")}</select>` : ""}<button class="primary" id="new"></button></div>
     <div class="ftabs" id="ftabs">${FILM_TABS.map(([k, t]) => `<button data-k="${k}" class="${k === tab ? "on" : ""}">${t} <span class="n" data-n="${k}"></span></button>`).join("")}</div>
     <div class="sub" id="ftab-sub" style="margin:6px 0 14px"></div><div id="body"><div class="spin"></div></div>`);
-  const list = await api("/api/projects");
+  const all = await api("/api/projects");
+  const list = chSel === "all" ? all : all.filter((p) => (p.channel_id || "main") === chSel);
+  if ($("#f-ch")) $("#f-ch").onchange = (e) => { try { localStorage.setItem("filmsChannel", e.target.value); } catch (_) {} location.hash = `#/?tab=${filmsTab()}&channel=${e.target.value}`; viewFilms(); };
   const draw = (k) => {
     try { localStorage.setItem("filmsTab", k); } catch (_) {}
     const [, , sub, btn] = FILM_TABS.find((x) => x[0] === k);
     $$("#ftabs button").forEach((b) => b.classList.toggle("on", b.dataset.k === k));
     $("#ftab-sub").textContent = sub;
     $("#new").textContent = btn;
-    $("#new").onclick = () => (k === "docs" ? newFilmModal() : motionFilmModal({ motion_format: k === "shorts" ? "short" : "long" }));
+    const pre = chSel !== "all" ? { channel_id: chSel } : {};
+    $("#new").onclick = () => (k === "docs" ? newFilmModal(pre) : motionFilmModal({ ...pre, motion_format: k === "shorts" ? "short" : "long" }));
     const rows = list.filter((p) => groupOf(p) === k);
     const n = (f) => rows.filter(f).length;
     const body = $("#body");
@@ -344,6 +352,7 @@ function newFilmModal(prefill = {}) {
   if (prefill.aspect === "9:16") return motionFilmModal({ ...prefill, motion_format: "short" });
   modal(`<h2>${prefill.aspect === "9:16" ? "New YouTube Short" : "New film"}</h2>
     <div class="hint" style="margin-top:-6px">Documentary with narration over photos and video. <a href="#" id="f-to-motion">Make a Motion Graphics explainer instead →</a></div>
+    ${chPicker("f-ch", prefill.channel_id || "main", (c) => c.main || c.makes.documentary)}
     <label>Title</label><input id="f-title" value="${esc(prefill.title || "")}" placeholder="The Wright Brothers: 12 Seconds">
     <label>Topic & angle</label><textarea id="f-topic" placeholder="What is the story? What should the viewer feel or learn?">${esc(prefill.notes || "")}</textarea>
     <label>Extra brief (optional)</label><textarea id="f-brief" style="min-height:60px" placeholder="Must-include facts, sources to use, tone, things to avoid…"></textarea>
@@ -374,7 +383,7 @@ function newFilmModal(prefill = {}) {
     $("#f-dur", m).onchange = showEta; showEta();
     $("#f-go", m).onclick = (e) => act(e.target, async () => {
       const p = await api("/api/projects", { method: "POST", body: {
-        title: $("#f-title", m).value, topic: $("#f-topic", m).value || $("#f-title", m).value, brief: $("#f-brief", m).value,
+        channel_id: $("#f-ch", m).value, title: $("#f-title", m).value, topic: $("#f-topic", m).value || $("#f-title", m).value, brief: $("#f-brief", m).value,
         duration_s: +$("#f-dur", m).value, aspect: $("#f-aspect", m).value, language: $("#f-lang", m).value, look: $("#f-look", m).value,
         provider: $("#f-prov", m).value, model: $("#f-model", m).value, picture_strategy: $("#f-pics", m).value, autostart: $("#f-auto", m).checked, idea_id: prefill.id || null } });
       close(); location.hash = `#/films/${p.id}`;
@@ -382,15 +391,29 @@ function newFilmModal(prefill = {}) {
   });
 }
 
+// ------------------------------------------------------------ channels (Settings → Channels)
+let CHANNELS = null;
+async function loadChannels(force) { if (!CHANNELS || force) { try { CHANNELS = await api("/api/channels"); } catch (_) { CHANNELS = [{ id: "main", name: "Main channel", main: true, makes: { documentary: true, motion: true, shorts: true } }]; } } return CHANNELS; }
+const chName = (id) => ((CHANNELS || []).find((c) => c.id === (id || "main")) || { name: "Main channel" }).name;
+const chq = (id) => (id && id !== "main" ? `?channel=${encodeURIComponent(id)}` : "");
+// a channel picker; only shown when there is more than one channel. filter(c) limits the list (e.g. channels that make Shorts)
+function chPicker(id, sel, filter = () => true, label = "Channel") {
+  const list = (CHANNELS || []).filter(filter);
+  if (list.length < 2) return `<input type="hidden" id="${id}" value="${esc(list[0] ? list[0].id : "main")}">`;
+  return `<div><label for="${id}">${label}</label><select id="${id}">${list.map((c) => `<option value="${esc(c.id)}" ${c.id === sel ? "selected" : ""}>📺 ${esc(c.name)}</option>`).join("")}</select></div>`;
+}
+
 // ------------------------------------------------------------ Motion Graphics: new film
 const MOTION_CATS = [["money", "Money & personal finance (concepts only, no advice)"], ["science", "Science"], ["history", "History"], ["facts", "Facts & how things work"], ["tech", "Technology"], ["health", "Health (general information)"], ["general", "General knowledge"], ["news", "News (always waits for your approval)"]];
 async function motionFilmModal(prefill = {}) {
+  await loadChannels();
   let ms = { language: "Hinglish", theme: "", themes: ["classic"], theme_colors: {} };
   try { ms = await api("/api/motion/settings"); } catch (_) { /* older server */ }
   const themeOpts = (sel) => `<option value="">Vary between films</option>` + ms.themes.map((t) => `<option value="${t}" ${t === sel ? "selected" : ""}>${esc((ms.theme_colors[t] || {}).name || (t === "channel" ? "Channel colours" : t))}</option>`).join("");
   const cats = ms.categories ? MOTION_CATS.filter(([k]) => ms.categories.includes(k)) : MOTION_CATS;
   modal(`<h2>${prefill.motion_format === "short" ? "📱 New Short" : "🎨 New Motion Graphics video"}</h2>
     <div class="hint" style="margin-top:-6px">An animated explainer: big numbers, charts, formulas, icons, a narration voice and music. Numbers are calculated by the app, facts need sources, and you approve the script and the scene previews.</div>
+    ${chPicker("m-ch", prefill.channel_id || "main", (c) => c.main || c.makes[prefill.motion_format === "long" ? "motion" : "shorts"])}
     <label>Title</label><input id="m-title" value="${esc(prefill.title || "")}" placeholder="Mehngai aapke ₹100 ko kaise chhota karti hai">
     <label>Topic & angle</label><textarea id="m-topic" placeholder="What should the viewer understand at the end?">${esc(prefill.notes || prefill.topic || "")}</textarea>
     <div class="row"><div><label>Category</label><select id="m-cat">${cats.map(([k, t]) => `<option value="${k}" ${k === (prefill.motion_category || "facts") ? "selected" : ""}>${t}</option>`).join("")}</select></div>
@@ -405,7 +428,7 @@ async function motionFilmModal(prefill = {}) {
     const fill = () => { $("#m-dur", m).innerHTML = lens().map(([v, t], i) => `<option value="${v}" ${i === 0 ? "selected" : ""}>${t}</option>`).join(""); };
     fill(); $("#m-fmt", m).onchange = fill;
     $("#m-go", m).onclick = (e) => act(e.target, async () => {
-      const p = await api("/api/projects", { method: "POST", body: { kind: "motion", title: $("#m-title", m).value, topic: $("#m-topic", m).value || $("#m-title", m).value,
+      const p = await api("/api/projects", { method: "POST", body: { kind: "motion", channel_id: $("#m-ch", m).value, title: $("#m-title", m).value, topic: $("#m-topic", m).value || $("#m-title", m).value,
         category: $("#m-cat", m).value, format: $("#m-fmt", m).value, duration_s: $("#m-dur", m).value === "auto" ? "auto" : +$("#m-dur", m).value, language: $("#m-lang", m).value, theme: $("#m-theme", m).value, tone: $("#m-tone", m).value,
         autostart: $("#m-auto", m).checked, idea_id: prefill.id || null } });
       close(); location.hash = `#/films/${p.id}`;
@@ -1230,7 +1253,7 @@ async function viewIdeas() {
   const main = shell("ideas", `<div class="top"><div class="grow"><h1>Ideas & calendar</h1><div class="sub">Your topic pipeline: the <b>Queue</b> is what autopilot makes next, in order (drag to reorder). Cards move to the next column by themselves as their film is made, scheduled and published.</div></div>
     <button id="bs">✨ Brainstorm ideas</button><button class="primary" id="add">＋ Add idea</button></div>
 
-    <div class="kb-bar"><input id="kb-q" class="sm" placeholder="🔎 Search ideas" style="max-width:240px"><span class="grow"></span><span class="hint" id="kb-sum"></span><button class="sm" id="kb-tidy" title="Put every card in the right column and fix the queue order">🧹 Tidy up</button></div>
+    <div class="kb-bar"><input id="kb-q" class="sm" placeholder="🔎 Search ideas" style="max-width:240px"><select id="kb-ch" class="sm" style="width:auto;display:none"></select><span class="grow"></span><span class="hint" id="kb-sum"></span><button class="sm" id="kb-tidy" title="Put every card in the right column and fix the queue order">🧹 Tidy up</button></div>
     <div class="kanban" id="kb"></div><hr>
     <div class="top" style="margin-bottom:12px"><h2 class="grow" id="cal-title" style="margin:0"></h2><button class="sm" id="cp">‹</button><button class="sm" id="ct">Today</button><button class="sm" id="cn">›</button></div>
     <div class="cal" id="cal"></div>
@@ -1291,18 +1314,26 @@ function drawTrends(d) {
 }
 
 let IDEAS = [];
+let IDEAS_CH = "all";
 async function drawIdeas() {
   IDEAS = await api("/api/ideas");
+  await loadChannels();
   const kb = $("#kb");
   if (!kb) return;
+  const chs = $("#kb-ch");
+  if (chs && CHANNELS.length > 1) {
+    chs.style.display = "";
+    chs.innerHTML = `<option value="all">📺 All channels</option>${CHANNELS.map((c) => `<option value="${esc(c.id)}" ${c.id === IDEAS_CH ? "selected" : ""}>📺 ${esc(c.name)}</option>`).join("")}`;
+    chs.onchange = () => { IDEAS_CH = chs.value; drawIdeas(); };
+  }
   const q = ($("#kb-q") || {}).value ? $("#kb-q").value.trim().toLowerCase() : "";
-  const show = (i) => !q || `${i.title} ${i.notes || ""}`.toLowerCase().includes(q);
+  const show = (i) => (!q || `${i.title} ${i.notes || ""}`.toLowerCase().includes(q)) && (IDEAS_CH === "all" || (i.channel_id || "main") === IDEAS_CH);
   const FILM = { running: "working", awaiting_approval: "needs you", idle: "paused", stopped: "paused", error: "problem", done: "finished", new: "starting" };
   const day = (s2) => { try { return new Date(s2.replace(" ", "T")).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" }) + (s2.length > 10 ? " " + s2.slice(11) : ""); } catch (_) { return s2; } };
   const firstLine = (n) => String(n || "").replace(/^\s*(Topic|Notes?):\s*/i, "").split("\n").find((l) => l.trim()) || "";
   const card = (i) => `<div class="idea${i.dup_of ? " dup" : ""}" draggable="true" data-id="${i.id}">
       ${i.queue ? `<div class="qn">#${i.queue.n}${i.queue.slot ? ` · 🤖 ${esc(day(i.queue.slot))}` : ""}</div>` : ""}
-      <b>${i.film_type === "motion" ? (i.motion_format === "short" ? "📱 " : "🎨 ") : ""}${esc(i.title)}</b>${i.notes ? `<p>${esc(firstLine(i.notes).slice(0, 140))}</p>` : ""}
+      <b>${i.film_type === "motion" ? (i.motion_format === "short" ? "📱 " : "🎨 ") : ""}${esc(i.title)}</b>${CHANNELS && CHANNELS.length > 1 && (i.channel_id || "main") !== "main" ? `<div class="when">📺 ${esc(chName(i.channel_id))}</div>` : ""}${i.notes ? `<p>${esc(firstLine(i.notes).slice(0, 140))}</p>` : ""}
       ${i.publish_date ? `<div class="when">📅 ${esc(i.publish_date)}</div>` : ""}
       ${i.film ? `<div class="when film">🎞 #${i.film.id} · ${esc(FILM[i.film.status] || i.film.status)}${i.film.publish_at ? ` · ▶ ${esc(new Date(i.film.publish_at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))}` : ""}</div>` : ""}
       ${i.dup_of ? `<div class="when warn">⚠ similar to “${esc(i.dup_of.title.slice(0, 50))}”</div>` : ""}</div>`;
@@ -1345,7 +1376,7 @@ async function drawIdeas() {
 
 function ideaModal(i) {
   const isNew = !i.id;
-  modal(`<h2>${isNew ? "New idea" : "Edit idea"}</h2><label>Title</label><input id="i-t" value="${esc(i.title || "")}">
+  modal(`<h2>${isNew ? "New idea" : "Edit idea"}</h2>${chPicker("i-ch", i.channel_id || (IDEAS_CH !== "all" ? IDEAS_CH : "main"))}<label>Title</label><input id="i-t" value="${esc(i.title || "")}">
     <label>Notes: hook, angle, sources, visuals</label><textarea id="i-n" style="min-height:120px">${esc(i.notes || "")}</textarea>
     <div class="row"><div><label>Status</label><select id="i-s">${IDEA_COLS.map(([k, t]) => `<option value="${k}" ${k === (i.status || "idea") ? "selected" : ""}>${t}</option>`).join("")}</select></div>
       <div><label>Planned release date</label><input type="date" id="i-d" value="${esc(i.publish_date || "")}"></div></div>
@@ -1357,7 +1388,7 @@ function ideaModal(i) {
       ${!isNew && !i.project_id ? '<button id="i-film">🎞 Make film</button>' : ""}
       <button data-close>Cancel</button><button class="primary" id="i-save">Save</button></div>`, (m, close) => {
     const moVis = () => $$(".i-mo", m).forEach((x) => (x.style.display = ["motion", "short"].includes($("#i-k", m).value) ? "" : "none")); moVis(); $("#i-k", m).onchange = moVis;
-    const body = () => ({ title: $("#i-t", m).value, notes: $("#i-n", m).value, status: $("#i-s", m).value, publish_date: $("#i-d", m).value || null, film_type: $("#i-k", m).value === "short" ? "motion" : $("#i-k", m).value || null, motion_category: $("#i-mc", m).value, motion_format: $("#i-k", m).value === "short" ? "short" : "long" });
+    const body = () => ({ channel_id: $("#i-ch", m).value, title: $("#i-t", m).value, notes: $("#i-n", m).value, status: $("#i-s", m).value, publish_date: $("#i-d", m).value || null, film_type: $("#i-k", m).value === "short" ? "motion" : $("#i-k", m).value || null, motion_category: $("#i-mc", m).value, motion_format: $("#i-k", m).value === "short" ? "short" : "long" });
     $("#i-save", m).onclick = (e) => act(e.target, async () => { await api(isNew ? "/api/ideas" : `/api/ideas/${i.id}`, { method: isNew ? "POST" : "PATCH", body: body() }); close(); drawIdeas(); });
     if ($("#i-del", m)) $("#i-del", m).onclick = () => act(null, async () => { if (!confirm("Delete this idea?")) return; await api(`/api/ideas/${i.id}`, { method: "DELETE" }); close(); drawIdeas(); });
     if ($("#i-film", m)) $("#i-film", m).onclick = async () => { await api(`/api/ideas/${i.id}`, { method: "PATCH", body: body() }); close(); newFilmModal({ ...i, ...body() }); };
@@ -1472,7 +1503,7 @@ async function loadCombo(id, loaders, fresh = false, btn = null) {
 // ------------------------------------------------------------ settings
 const SETTINGS_SECTIONS = [
   ["overview", "Overview", "◎"], ["channel", "Channel", "📺"], ["ai", "AI models", "🤖"], ["voice", "Narration voice", "🎙"],
-  ["youtube", "YouTube", "▶"], ["motion", "Motion graphics", "🎨"], ["telegram", "Telegram", "✈"], ["autopilot", "Autopilot", "🛫"], ["shorts", "Shorts", "📱"], ["research", "Research", "🔎"], ["system", "System", "⚙"],
+  ["youtube", "YouTube", "▶"], ["channels", "Channels", "📺"], ["motion", "Motion graphics", "🎨"], ["telegram", "Telegram", "✈"], ["autopilot", "Autopilot", "🛫"], ["shorts", "Shorts", "📱"], ["research", "Research", "🔎"], ["system", "System", "⚙"],
 ];
 
 // ---------- Autopilot: films on a schedule (topic → film → approvals → YouTube), its own save button
@@ -1501,13 +1532,18 @@ async function sysUse(box) {
     sysUse(box);
   });
 }
+let AP_CH = "main", SH_CH = "main";
 async function autopilotPane(box) {
   let st;
-  try { st = await api("/api/autopilot"); } catch (e) { box.innerHTML = `<p class="hint warn">${esc(e.message)} (restart the app after updating)</p>`; return; }
+  await loadChannels();
+  if (!(CHANNELS || []).some((c) => c.id === AP_CH && (c.main || c.makes.documentary || c.makes.motion))) AP_CH = "main";
+  try { st = await api(`/api/autopilot${chq(AP_CH)}`); } catch (e) { box.innerHTML = `<p class="hint warn">${esc(e.message)} (restart the app after updating)</p>`; return; }
   const s = st.settings, D = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   const field = (id, label, value, opts = {}) => `<div><label for="${id}">${label}</label><input id="${id}" ${opts.type ? `type="${opts.type}"` : ""} value="${esc(value == null ? "" : value)}" placeholder="${esc(opts.ph || "")}" autocomplete="off"></div>`;
   const dot = $('.snav a[data-sec="autopilot"] .sdot'); if (dot) dot.className = `sdot ${s.enabled ? "ok" : "todo"}`;
-  box.innerHTML = `<h2>Autopilot ${s.enabled ? '<span class="pill done">ON</span>' : '<span class="pill idle">OFF</span>'}</h2>
+  const apChans = (CHANNELS || []).filter((c) => c.main || c.makes.documentary || c.makes.motion);
+  box.innerHTML = `${apChans.length > 1 ? `<div class="ch-tabs">${apChans.map((c) => `<button class="sm ${c.id === AP_CH ? "primary" : ""}" data-apch="${esc(c.id)}">📺 ${esc(c.name)}</button>`).join("")}</div>` : ""}
+    <h2>Autopilot${apChans.length > 1 ? ` · ${esc(chName(AP_CH))}` : ""} ${s.enabled ? '<span class="pill done">ON</span>' : '<span class="pill idle">OFF</span>'}</h2>
     <p class="hint">Makes films by itself: at the times below it picks a topic (your saved ideas first, then today's trends), makes the film, answers the agent's approval questions, and uploads the finished film to YouTube. Telegram keeps you posted, and you can step in at any time. It also restarts a film that stopped on an error (up to ${s.resumes} times).</p>
     ${st.next && s.enabled ? `<p>Next film: <b>${esc(st.next.slot)}</b> (${esc(st.tz)})</p>` : ""}
     ${st.queue ? `<div class="box ap-queue"><h3>📋 Topic queue: what autopilot makes next</h3><ol>${st.queue.rows.map((r) => `<li>${r.slot ? `<b>${esc(r.slot.slice(5))}</b> · ` : ""}${r.idea ? `${esc(r.idea.title)}` : r.trend ? '<i class="hint">a trending topic, chosen at that time</i>' : '<i class="warn">nothing: add ideas</i>'}</li>`).join("") || "<li class='hint'>(empty)</li>"}</ol>
@@ -1534,19 +1570,101 @@ async function autopilotPane(box) {
   const body = () => { return { days: $$(".ap-days input").filter((c) => c.checked).map((c) => +c.value), times: $("#ap-times").value, per_day: +$("#ap-per").value, tz: $("#ap-tz").value.trim(),
     source: $("#ap-src").value, theme: $("#ap-theme").value.trim(), duration_s: +$("#ap-fmt").value, aspect: "16:9", approve: $("#ap-apr").value, story_wait_h: +$("#ap-wait").value, upload: $("#ap-up").value, publish_time: $("#ap-ptime").value || "18:30",
     film_type: $("#ap-kind").value, motion_category: $("#ap-mcat").value }; };
-  $("#ap-save").onclick = (e) => act(e.target, async () => { await api("/api/autopilot", { method: "PUT", body: body() }); toast("Autopilot saved"); autopilotPane(box); });
-  $("#ap-tog").onclick = (e) => act(e.target, async () => { await api("/api/autopilot", { method: "PUT", body: { ...body(), enabled: !s.enabled } }); toast(s.enabled ? "Autopilot off" : "Autopilot on"); autopilotPane(box); });
-  $("#ap-run").onclick = (e) => act(e.target, async () => { const p = await api("/api/autopilot/run", { method: "POST" }); toast(`Autopilot started #${p.id}`); location.hash = `#/films/${p.id}`; });
+  $$("[data-apch]", box).forEach((b) => (b.onclick = () => { AP_CH = b.dataset.apch; autopilotPane(box); }));
+  $("#ap-save").onclick = (e) => act(e.target, async () => { await api(`/api/autopilot${chq(AP_CH)}`, { method: "PUT", body: body() }); toast("Autopilot saved"); autopilotPane(box); });
+  $("#ap-tog").onclick = (e) => act(e.target, async () => { await api(`/api/autopilot${chq(AP_CH)}`, { method: "PUT", body: { ...body(), enabled: !s.enabled } }); toast(s.enabled ? "Autopilot off" : "Autopilot on"); autopilotPane(box); });
+  $("#ap-run").onclick = (e) => act(e.target, async () => { const p = await api(`/api/autopilot/run${chq(AP_CH)}`, { method: "POST" }); toast(`Autopilot started #${p.id}`); location.hash = `#/films/${p.id}`; });
+}
+
+// Settings → Channels: every YouTube channel with its niche, what it makes, language, look, voice, alerts and login
+async function channelsPane(box) {
+  const list = await loadChannels(true);
+  const MK = [["documentary", "🎬 Documentaries"], ["motion", "🎨 Long Motion Graphics"], ["shorts", "📱 Shorts"]];
+  box.innerHTML = `<h2>Channels</h2>
+    <p class="hint">Each channel has its own niche, ideas queue, autopilot schedule (Settings → Autopilot / Shorts, pick the channel at the top), language, look, narration voice, Telegram alerts and YouTube login. Films and ideas belong to one channel. The same Telegram bot is used for all of them; messages say which channel.</p>
+    ${list.map((c) => `<div class="box ch-card">
+      <div class="ch-head"><h3>📺 ${esc(c.name)}${c.main ? ' <span class="hint">(main)</span>' : ""}</h3>
+        <span>${c.youtube.connected ? `<span class="pill done">YouTube: ${esc(c.youtube.channel || "connected")}</span>` : '<span class="pill stopped">YouTube not connected</span>'}</span></div>
+      <div class="hint">${esc(c.niche || (c.main ? "Your existing channel (name, language and style come from Settings → Channel)." : "No niche written yet."))}</div>
+      <div class="hint">Makes: ${MK.filter(([k]) => c.makes[k]).map(([, t]) => t).join(" · ") || "nothing"} · ${esc(c.language || "channel language")} · ${c.films} film${c.films === 1 ? "" : "s"} · ${c.ideas} idea${c.ideas === 1 ? "" : "s"} waiting</div>
+      <div class="btnrow"><button class="sm" data-ched="${esc(c.id)}">✎ Edit</button>
+        ${c.main ? "" : c.youtube.connected ? `<button class="sm" data-chdis="${esc(c.id)}">Disconnect YouTube</button>` : `<button class="sm primary" data-chcon="${esc(c.id)}">Connect YouTube</button>`}
+        ${c.main || c.makes.documentary || c.makes.motion ? `<a class="btn sm" href="#/settings/autopilot" data-chap="${esc(c.id)}">🛫 Films autopilot</a>` : ""}${c.main || c.makes.shorts ? `<a class="btn sm" href="#/settings/shorts" data-chsh="${esc(c.id)}">📱 Shorts schedule</a>` : ""}
+        <a class="btn sm" href="#/?channel=${esc(c.id)}">Films</a>
+        ${c.main ? "" : `<button class="sm danger" data-chdel="${esc(c.id)}">Remove</button>`}</div></div>`).join("")}
+    <div class="btnrow"><button class="primary" id="ch-add">＋ Add a channel</button></div>`;
+  $("#ch-add", box).onclick = () => channelModal(null, box);
+  $$("[data-ched]", box).forEach((b) => (b.onclick = () => channelModal(list.find((c) => c.id === b.dataset.ched), box)));
+  $$("[data-chcon]", box).forEach((b) => (b.onclick = (e) => act(e.target, async () => { const r = await api(`/api/youtube/connect?account=${encodeURIComponent(b.dataset.chcon)}`); location.href = r.url; })));
+  $$("[data-chdis]", box).forEach((b) => (b.onclick = (e) => act(e.target, async () => { if (!confirm("Disconnect this channel's YouTube?")) return; await api("/api/youtube/disconnect", { method: "POST", body: { account: b.dataset.chdis } }); channelsPane(box); })));
+  $$("[data-chap]", box).forEach((a) => (a.onclick = () => { AP_CH = a.dataset.chap; }));
+  $$("[data-chsh]", box).forEach((a) => (a.onclick = () => { SH_CH = a.dataset.chsh; }));
+  $$("[data-chdel]", box).forEach((b) => (b.onclick = (e) => act(e.target, async () => {
+    const c = list.find((x) => x.id === b.dataset.chdel);
+    if (!confirm(`Remove the channel "${c.name}"? Its ${c.films} film(s) and ${c.ideas} idea(s) move to the main channel (nothing is deleted), and its YouTube login is forgotten.`)) return;
+    await api(`/api/channels/${encodeURIComponent(c.id)}`, { method: "DELETE" }); toast("Channel removed"); channelsPane(box);
+  })));
+}
+async function channelModal(c, box) {
+  const isNew = !c;
+  c = c || { name: "", niche: "", makes: { documentary: false, motion: true, shorts: true }, language: "Hinglish", theme: "", brand: null, voice: null, alerts: "important" };
+  let ms = { themes: [], theme_colors: {} };
+  try { ms = await api("/api/motion/settings"); } catch (_) {}
+  const br = c.brand || {}, base = ms.theme_colors.classic || {};
+  const COLS = [["y", "Main colour"], ["ink", "Text / dark"], ["paper", "Light background"], ["red", "Bad / warning"], ["good", "Good"], ["mint", "Soft accent"]];
+  const v = c.voice || {};
+  modal(`<h2>${isNew ? "Add a channel" : `Edit ${esc(c.name)}`}</h2>
+    ${c.main ? `<p class="hint">The main channel's name, language and style are in Settings → Channel. Here you set what it makes, its look, voice and alerts.</p>` : `<label>Name</label><input id="c-name" value="${esc(c.name)}" placeholder="Paisa Explained">
+    <label>Niche (what the channel is about)</label><textarea id="c-niche" placeholder="Everyday money and the Indian economy explained with real calculations; concepts only, no investment advice">${esc(c.niche || "")}</textarea><div class="hint">The AI uses this to pick topics when the channel's ideas run out, and to write titles and descriptions.</div>`}
+    <label>Makes</label><div class="ap-days">${[["documentary", "🎬 Documentaries"], ["motion", "🎨 Long Motion Graphics"], ["shorts", "📱 Shorts"]].map(([k, t]) => `<label class="check"><input type="checkbox" data-mk="${k}" ${c.makes[k] ? "checked" : ""}> ${t}</label>`).join("")}</div>
+    <div class="row">${c.main ? "" : `<div><label>Video language</label><select id="c-lang">${["Hinglish", "Hindi", "English"].map((l) => `<option ${l === c.language ? "selected" : ""}>${l}</option>`).join("")}</select></div>`}
+      <div><label>Motion Graphics theme</label><select id="c-theme"><option value="">Vary between films</option>${Object.keys(ms.theme_colors || {}).map((t) => `<option value="${t}" ${t === c.theme ? "selected" : ""}>${esc((ms.theme_colors[t] || {}).name || t)}</option>`).join("")}<option value="channel" ${c.theme === "channel" ? "selected" : ""}>This channel's colours</option></select></div>
+      <div><label>Telegram alerts</label><select id="c-alerts"><option value="important">Important only</option><option value="all">Everything</option><option value="off">Off (approvals still come)</option></select></div></div>
+    <label class="check" style="margin-top:10px"><input type="checkbox" id="c-brand-on" ${c.brand ? "checked" : ""}> Own colours for this channel</label>
+    <div class="mo-colors">${COLS.map(([k, t]) => `<label><input type="color" data-cc="${k}" value="${esc(br[k] || base[k] || "#888888")}"> ${t}</label>`).join("")}</div>
+    <label style="margin-top:10px">Narration voice</label>
+    <div class="row"><div><select id="c-vprov"><option value="">Same as Settings → Narration voice</option><option value="aiawaaz">AI Awaaz</option><option value="elevenlabs">ElevenLabs</option><option value="openai">OpenAI</option><option value="edge">Edge (free)</option></select></div>
+      <div><select id="c-voice"><option value="">(choose the provider first)</option></select></div></div>
+    ${isNew || c.main ? "" : `<label>Description footer (optional)</label><textarea id="c-footer" placeholder="Links and a line about the channel, added to every description">${esc(c.footer || "")}</textarea>`}
+    <div class="actions"><button data-close>Cancel</button><button class="primary" id="c-save">${isNew ? "Add channel" : "Save"}</button></div>`, (m, close) => {
+    $("#c-alerts", m).value = c.alerts || "important";
+    $("#c-vprov", m).value = v.provider || "";
+    const loadVoices = async () => {
+      const prov = $("#c-vprov", m).value, sel = $("#c-voice", m);
+      if (!prov) { sel.innerHTML = '<option value="">(the default voice)</option>'; return; }
+      sel.innerHTML = '<option value="">loading voices…</option>';
+      try {
+        const r = await api(`/api/tts/voices/${prov}`);
+        const vs = (r.voices || []).filter((x) => x.access !== "locked");
+        sel.innerHTML = vs.map((x) => `<option value="${esc(x.id)}" ${x.id === v.voice ? "selected" : ""}>${esc(x.name || x.id)}${x.language ? ` · ${esc(x.language)}` : ""}</option>`).join("") || '<option value="">no voices found</option>';
+      } catch (e) { sel.innerHTML = `<option value="">${esc(e.message).slice(0, 80)}</option>`; }
+    };
+    loadVoices(); $("#c-vprov", m).onchange = loadVoices;
+    $("#c-save", m).onclick = (e) => act(e.target, async () => {
+      const body = { makes: Object.fromEntries($$("[data-mk]", m).map((i) => [i.dataset.mk, i.checked])), theme: $("#c-theme", m).value, alerts: $("#c-alerts", m).value,
+        brand: $("#c-brand-on", m).checked ? Object.fromEntries($$("[data-cc]", m).map((i) => [i.dataset.cc, i.value])) : null,
+        voice: $("#c-vprov", m).value ? { provider: $("#c-vprov", m).value, voice: $("#c-voice", m).value } : null };
+      if (!c.main) Object.assign(body, { name: $("#c-name", m).value, niche: $("#c-niche", m).value, language: $("#c-lang", m).value });
+      if ($("#c-footer", m)) body.footer = $("#c-footer", m).value;
+      if (!Object.values(body.makes).some(Boolean)) throw new Error("Tick at least one thing the channel makes");
+      if (isNew) await api("/api/channels", { method: "POST", body }); else await api(`/api/channels/${encodeURIComponent(c.id)}`, { method: "PUT", body });
+      close(); toast(isNew ? "Channel added: connect its YouTube, then set its schedule" : "Saved"); await loadChannels(true); channelsPane(box);
+    });
+  });
 }
 
 // Settings → Shorts: Motion Graphics Shorts on their own schedule (separate from the documentary Autopilot)
 async function shortsPane(box) {
   let st, ms = { themes: [], theme_colors: {} };
-  try { st = await api("/api/shorts-autopilot"); ms = await api("/api/motion/settings"); } catch (e) { box.innerHTML = `<p class="hint warn">${esc(e.message)} (restart the app after updating)</p>`; return; }
+  await loadChannels();
+  if (!(CHANNELS || []).some((c) => c.id === SH_CH && (c.main || c.makes.shorts))) SH_CH = "main";
+  try { st = await api(`/api/shorts-autopilot${chq(SH_CH)}`); ms = await api(`/api/motion/settings${chq(SH_CH)}`); } catch (e) { box.innerHTML = `<p class="hint warn">${esc(e.message)} (restart the app after updating)</p>`; return; }
   const s = st.settings, D = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   const field = (id, label, value, opts = {}) => `<div><label for="${id}">${label}</label><input id="${id}" ${opts.type ? `type="${opts.type}"` : ""} value="${esc(value == null ? "" : value)}" placeholder="${esc(opts.ph || "")}" autocomplete="off">${opts.hint ? `<div class="hint">${opts.hint}</div>` : ""}</div>`;
   const dot = $('.snav a[data-sec="shorts"] .sdot'); if (dot) dot.className = `sdot ${s.enabled ? "ok" : "todo"}`;
-  box.innerHTML = `<h2>Shorts ${s.enabled ? '<span class="pill done">AUTO ON</span>' : '<span class="pill idle">AUTO OFF</span>'}</h2>
+  const shChans = (CHANNELS || []).filter((c) => c.main || c.makes.shorts);
+  box.innerHTML = `${shChans.length > 1 ? `<div class="ch-tabs">${shChans.map((c) => `<button class="sm ${c.id === SH_CH ? "primary" : ""}" data-shch="${esc(c.id)}">📺 ${esc(c.name)}</button>`).join("")}</div>` : ""}
+    <h2>Shorts${shChans.length > 1 ? ` · ${esc(chName(SH_CH))}` : ""} ${s.enabled ? '<span class="pill done">AUTO ON</span>' : '<span class="pill idle">AUTO OFF</span>'}</h2>
     <p class="hint">YouTube Shorts are 9:16 Motion Graphics explainers (30-55 s), made on their own schedule with their own topics and publish time, separate from documentaries. Make one by hand any time from <a href="#/?tab=shorts">Films → Shorts</a>. Colours, default language and the YouTube channel for Motion Graphics are in <a href="#/settings/motion">Motion graphics</a>.</p>
     ${st.next && s.enabled ? `<p>Next Short: <b>${esc(st.next.slot)}</b> (${esc(st.tz)})</p>` : ""}
     <div class="box ap-queue"><h3>📋 Shorts queue</h3><ol>${st.queue.rows.map((r) => `<li>${r.slot ? `<b>${esc(r.slot.slice(5))}</b> · ` : ""}${r.idea ? esc(r.idea.title) : r.trend ? `<i class="hint">${s.source === "trends" ? "a trending topic, chosen at that time" : "a new topic in your niche, picked by the AI at that time"}</i>` : '<i class="warn">nothing: add Short ideas</i>'}</li>`).join("") || "<li class='hint'>(empty)</li>"}</ol>
@@ -1583,9 +1701,10 @@ async function shortsPane(box) {
   const body = () => ({ days: $$(".sh-days input", box).filter((c) => c.checked).map((c) => +c.value), times: $("#sh-times").value, publish_times: $("#sh-ptimes").value, tz: $("#sh-tz").value.trim(),
     source: $("#sh-src").value, theme: $("#sh-theme").value.trim(), category: $("#sh-cat").value, duration_s: +$("#sh-len").value, language: $("#sh-lang").value, look: $("#sh-look").value,
     approve: $("#sh-apr").value, wait_h: +$("#sh-wait").value, upload: $("#sh-up").value });
-  $("#sh-save").onclick = (e) => act(e.target, async () => { await api("/api/shorts-autopilot", { method: "PUT", body: body() }); toast("Shorts settings saved"); shortsPane(box); });
-  $("#sh-tog").onclick = (e) => act(e.target, async () => { await api("/api/shorts-autopilot", { method: "PUT", body: { ...body(), enabled: !s.enabled } }); toast(s.enabled ? "Shorts autopilot off" : "Shorts autopilot on"); shortsPane(box); });
-  $("#sh-run").onclick = (e) => act(e.target, async () => { const p = await api("/api/shorts-autopilot/run", { method: "POST" }); toast(`Short #${p.id} started`); location.hash = `#/films/${p.id}`; });
+  $$("[data-shch]", box).forEach((b) => (b.onclick = () => { SH_CH = b.dataset.shch; shortsPane(box); }));
+  $("#sh-save").onclick = (e) => act(e.target, async () => { await api(`/api/shorts-autopilot${chq(SH_CH)}`, { method: "PUT", body: body() }); toast("Shorts settings saved"); shortsPane(box); });
+  $("#sh-tog").onclick = (e) => act(e.target, async () => { await api(`/api/shorts-autopilot${chq(SH_CH)}`, { method: "PUT", body: { ...body(), enabled: !s.enabled } }); toast(s.enabled ? "Shorts autopilot off" : "Shorts autopilot on"); shortsPane(box); });
+  $("#sh-run").onclick = (e) => act(e.target, async () => { const p = await api(`/api/shorts-autopilot/run${chq(SH_CH)}`, { method: "POST" }); toast(`Short #${p.id} started`); location.hash = `#/films/${p.id}`; });
 }
 
 // Settings → Motion graphics: default language and theme, your channel's colours, a separate YouTube channel
@@ -1604,7 +1723,7 @@ async function motionPane(box) {
     <div class="btnrow"><button class="primary" id="mo-save">Save</button></div>
     <div class="box" style="margin-top:14px"><h3>YouTube channel for Motion Graphics films</h3>
       <p class="hint" style="margin-top:0">Optional. Connect a second channel and Motion Graphics films are uploaded there; documentaries stay on your main channel. Not connected: they go to the main channel. It uses the same Google OAuth client as the YouTube section.</p>
-      ${ms.youtube.connected ? `<span class="pill done">connected</span> <b>${esc(ms.youtube.channel || "")}</b> <button class="sm danger" id="mo-ydis" style="margin-left:8px">Disconnect</button>` : `<span class="pill stopped">not connected</span> <button class="sm primary" id="mo-ycon" style="margin-left:8px">Connect a second channel</button><div class="hint">On Google's page, pick the Motion Graphics channel (or its brand account).</div>`}</div>`;
+      ${ms.youtube.connected ? `<span class="pill done">connected</span> <b>${esc(ms.youtube.channel || "")}</b> <button class="sm danger" id="mo-ydis" style="margin-left:8px">Disconnect</button><div class="hint">Older setup: better add it as a channel in <a href="#/settings/channels">Settings → Channels</a>.</div>` : `<div class="hint">Add your other channels (money, facts, …) in <a href="#/settings/channels">Settings → Channels</a>: each gets its own YouTube login, ideas, schedule, look and voice.</div>`}</div>`;
   $("#mo-save").onclick = (e) => act(e.target, async () => {
     const brand = $("#mo-brand-on").checked ? Object.fromEntries($$("[data-c]", box).map((i) => [i.dataset.c, i.value])) : null;
     await api("/api/motion/settings", { method: "PUT", body: { language: $("#mo-lang").value, theme: $("#mo-theme").value, brand } });
@@ -1651,6 +1770,7 @@ async function viewSettings(section = "overview") {
     telegram: tg.enabled && has(tg.bot_token) ? ["ok", "Enabled"] : ["todo", "Optional: control from your phone"],
     autopilot: ["todo", "Optional: make films on a schedule"],
     motion: ["ok", "Hinglish by default · themes · optional second YouTube channel"],
+    channels: ["ok", "Your YouTube channels, each with its own niche, queue, schedule, look and voice"],
     shorts: ["todo", "Optional: make Shorts on their own schedule"],
     research: ["ok", `${has(se.brave_key) ? "Brave Search" : "Wikipedia"} · video: Commons, Internet Archive, NASA${has(se.pexels_key) ? " + Pexels" : ""}${has(se.pixabay_key) ? " + Pixabay" : ""} · photos: Commons, Openverse${has(se.unsplash_key) ? ", Unsplash" : ""}${has(se.pexels_key) ? ", Pexels" : ""}${has(se.pixabay_key) ? ", Pixabay" : ""}, NASA`],
     system: dbs.backend === "mongodb" && dbs.ok ? ["ok", `MongoDB (${dbs.db})`] : dbs.error ? ["need", `Database problem: ${dbs.error}`] : ["ok", "Local files"],
@@ -1800,6 +1920,7 @@ async function viewSettings(section = "overview") {
 
     <section class="spane" data-pane="autopilot"><div id="ap-pane"><div class="spin"></div></div></section>
     <section class="spane" data-pane="motion"><div id="mo-pane"><div class="spin"></div></div></section>
+    <section class="spane" data-pane="channels"><div id="ch-pane"><div class="spin"></div></div></section>
     <section class="spane" data-pane="shorts"><div id="sh-pane"><div class="spin"></div></div></section>
     <section class="spane" data-pane="research">
       <h2>Research</h2><p class="hint">The agent always uses Wikipedia and reads web pages. Add a Brave Search key for full web search (free tier available at brave.com/search/api).</p>
@@ -1834,10 +1955,11 @@ async function viewSettings(section = "overview") {
   const show = (k) => {
     $$(".spane").forEach((p) => (p.style.display = p.dataset.pane === k ? "" : "none"));
     $$(".snav a").forEach((a) => a.classList.toggle("on", a.dataset.sec === k));
-    $("#savebar").style.display = ["overview", "system", "autopilot", "motion", "shorts"].includes(k) ? "none" : "";
+    $("#savebar").style.display = ["overview", "system", "autopilot", "motion", "shorts", "channels"].includes(k) ? "none" : "";
   };
   autopilotPane($("#ap-pane"));
   motionPane($("#mo-pane"));
+  channelsPane($("#ch-pane"));
   shortsPane($("#sh-pane"));
   if ($("#sys-load")) $("#sys-load").onclick = () => sysUse($("#sys-use"));
   show(section);

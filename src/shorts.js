@@ -14,7 +14,7 @@ const PICTURE_TYPES = new Set(['photo', 'clipping', 'document', 'video']);
 const MIN_S = 25, MAX_S = 58;
 const busy = new Set();
 
-function filmLang(p) { return p.language || ((store.getSetting('channel', {}) || {}).language) || 'English'; }
+function filmLang(p) { return p.language || (require('./channels').profile().language) || 'English'; }
 const isHindi = (lang) => /hindi|हिन्दी|हिंदी/i.test(lang);
 
 // every narration line with its spoken length and the pictures shown while it is spoken

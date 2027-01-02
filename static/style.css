@@ -442,3 +442,9 @@ label.follow input { margin: 0; }
 .ftabs .n { font-size: 12px; color: var(--dim); margin-left: 4px; }
 .fsec { margin: 18px 0 10px; font-size: 14px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
 .grid > .card + .card, .stats > .card + .card { margin-top: 0; } /* grid gaps space them */
+
+/* channels */
+.ch-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+.ch-card { margin-bottom: 12px; }
+.ch-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.ch-head h3 { margin: 0; }

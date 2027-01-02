@@ -724,12 +724,20 @@ function dailyText(day = llm.dayKey()) {
   }
   const working = rows.filter((p) => agent.isRunning(p.id)), waiting = rows.filter((p) => p.status === 'awaiting_approval');
   const ups = store.allMeta().filter((m) => /^done/.test(m.upload_status || '') && m.uploaded_at && dayOf(Date.parse(m.uploaded_at) / 1000) === day);
-  const list = (a) => a.slice(0, 6).map((p) => `#${p.id} ${e(p.title)}`).join(', ') + (a.length > 6 ? ` +${a.length - 6} more` : '');
+  const chs = require('./channels');
+  const tag = (p) => { const c = chs.of(p); return c && !c.main ? ` [${e(c.name)}]` : ''; };
+  const list = (a) => a.slice(0, 6).map((p) => `#${p.id} ${e(p.title)}${tag(p)}`).join(', ') + (a.length > 6 ? ` +${a.length - 6} more` : '');
+  // one line per channel when there are several
+  const perCh = chs.list().length > 1 ? chs.list().map((c) => {
+    const mine = (a) => a.filter((p) => chs.idOf(p) === c.id).length;
+    return `📺 <b>${e(c.name)}</b>: ${mine(made)} new · ${mine(finished)} finished · ${mine(waiting)} need you`;
+  }) : [];
   const u = llm.usageDay(day), month = (store.getSetting('usage_monthly', {}) || {})[new Date().toISOString().slice(0, 7)];
   let next = '';
   try { const ap = require('./autopilot').status(); if (ap.settings.enabled && ap.next && ap.next.slot) { const [d, t] = ap.next.slot.split(' '); next = `\n🤖 Autopilot: next film ${new Date(`${d}T12:00:00Z`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })}, ${t}`; } } catch (_) {}
   const nice = new Date(`${day}T12:00:00Z`).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' });
   return [`📅 <b>Daily summary · ${nice}</b>`, '',
+    ...perCh, perCh.length ? '' : null,
     `🎬 New films: ${made.length ? `${made.length} (${list(made)})` : 'none'}`,
     `✅ Finished: ${finished.length ? `${finished.length} (${list(finished)})` : 'none'}`,
     ups.length ? `▶️ Uploaded to YouTube: ${ups.length}` : null,
@@ -782,8 +790,12 @@ async function notifyEvent(ev) {
   const pid = ev.project_id, p = store.getProject(pid);
   if (!p) return;
   const meta = ev.meta || {};
-  const level = cfg().notify || 'important';
-  const line = `#${pid} ${e(p.title)}`;
+  // each channel can have its own alerts (Settings → Channels): all, important (default) or off
+  const chan = require('./channels').of(p);
+  const chLevel = chan && !chan.main ? chan.alerts || 'important' : null;
+  if (chLevel === 'off' && ev.kind !== 'approval') return; // approvals always come: the film waits for them
+  const level = chLevel || cfg().notify || 'important';
+  const line = `${chan && !chan.main ? `[${e(chan.name)}] ` : ''}#${pid} ${e(p.title)}`;
   for (const chat of allowedIds()) {
     try {
       if (ev.kind === 'approval') {

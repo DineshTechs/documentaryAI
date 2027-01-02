@@ -15,12 +15,19 @@ function slugify(s) {
 function createProject(b, autostart = false) {
   const title = String(b.title || '').trim();
   if (!title) throw new Error('Title is required');
+  // which channel the film is for (Settings → Channels); an idea brings its own channel
+  const channels = require('./channels');
+  const idea = b.idea_id ? store.getIdea(b.idea_id) : null;
+  b = { ...b, channel_id: channels.exists(b.channel_id) ? b.channel_id : idea && channels.exists(idea.channel_id) ? idea.channel_id : channels.MAIN };
+  const chan = channels.get(b.channel_id);
+  if (!chan.main && !b.language && chan.language) b = { ...b, language: chan.language };
   // Shorts are Motion Graphics Shorts: a vertical documentary is no longer made
   if (b.kind === 'motion' || b.aspect === '9:16') return createMotion(b.kind === 'motion' ? b : { ...b, kind: 'motion', format: 'short' }, title, autostart);
   const p = store.addProject({
     title, slug: slugify(title), topic: b.topic || title, brief: b.brief || '', duration_s: b.aspect === '9:16' ? Math.min(180, parseInt(b.duration_s || 60, 10)) : parseInt(b.duration_s || 480, 10),
     look: b.look || 'auto', aspect: b.aspect || '16:9', language: b.language || '', provider: b.provider || null, model: b.model || null, idea_id: b.idea_id || null,
     ...(['both', 'script', 'line'].includes(b.picture_strategy) ? { picture_strategy: b.picture_strategy } : {}),
+    channel_id: b.channel_id,
   });
   fs.mkdirSync(path.join(agent.projectRoot(p), 'uploads'), { recursive: true });
   store.addEvent(p.id, 'system', 'Film created');
@@ -34,12 +41,13 @@ function createMotion(b, title, autostart) {
   const S = require('./motion/script');
   const format = b.format === 'long' || b.aspect === '16:9' ? 'long' : 'short';
   const language = S.LANGUAGES.includes(b.language) ? b.language : (require('./motion/film').settings().language || 'Hinglish');
-  const theme = require('./motion/film').themeNames().includes(b.theme) ? b.theme : ((store.getSetting('motion', {}) || {}).theme || null);
+  const chan = require('./channels').get(b.channel_id);
+  const theme = require('./channels').run(b.channel_id, () => require('./motion/film').themeNames()).includes(b.theme) ? b.theme : (!chan.main && (chan.theme || chan.brand) ? (chan.theme || 'channel') : ((store.getSetting('motion', {}) || {}).theme || null));
   // "auto" (or 0): the AI gives each film the length its topic needs (Shorts 25-55 s, long videos 3-10 min)
   const auto = b.duration_s == null || b.duration_s === '' || b.duration_s === 'auto' || b.duration_s === 0 || b.duration_s === '0' || b.auto_length === true; // no length given: auto
   const dur = parseInt(b.duration_s, 10) || (format === 'long' ? 240 : 40);
   const p = store.addProject({
-    kind: 'motion', title, slug: slugify(title), topic: b.topic || title, brief: b.brief || '', language, idea_id: b.idea_id || null,
+    kind: 'motion', channel_id: b.channel_id, title, slug: slugify(title), topic: b.topic || title, brief: b.brief || '', language, idea_id: b.idea_id || null,
     aspect: format === 'long' ? '16:9' : '9:16', duration_s: format === 'long' ? Math.min(600, Math.max(90, dur)) : Math.min(58, Math.max(20, dur)),
     motion: { category: S.CATEGORIES.includes(b.category) ? b.category : 'facts', format, tone: String(b.tone || '').slice(0, 80), theme, auto_length: auto }, stage: 'plan', status: 'idle',
   });

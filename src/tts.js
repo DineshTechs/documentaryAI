@@ -17,7 +17,8 @@ const TTS_PROVIDERS = {
 const UPLOAD_PROVIDERS = new Set(['manual']);
 const AIAWAAZ_URL = 'https://app.aiawaaz.io/api/mcp';
 
-const settings = () => store.getSetting('tts', {}) || {};
+// the film's channel may have its own voice (Settings → Channels), merged over Settings → Narration voice
+const settings = () => ({ ...(store.getSetting('tts', {}) || {}), ...require('./channels').voiceOverride() });
 
 // ---------------------------------------------------------------- AI Awaaz (MCP)
 const { McpClient, resultText, netError } = require('./mcp');
@@ -529,7 +530,7 @@ async function synthesize(text, outPath, voice = null, provider = null) {
     buf = await aiawaazSpeech(text, voice);
   } else if (provider === 'edge') {
     const edge = require('./edgetts');
-    const ch = store.getSetting('channel', {}) || {};
+    const ch = require('./channels').profile();
     buf = await edge.speak(text, { voice: voice || s.edge_voice || edge.defaultVoice(ch.language), rate: s.edge_rate || '+0%' });
   } else throw new Error(`Unknown TTS provider ${provider}`);
   if (path.extname(outPath).toLowerCase() === '.mp3') fs.writeFileSync(outPath, buf);
@@ -559,7 +560,7 @@ function chain(s = settings()) {
   return list.filter((x, i) => i === 0 || ready(x, s));
 }
 const voiceOf = (provider, s = settings()) => {
-  if (provider === 'edge') return s.edge_voice || require('./edgetts').defaultVoice((store.getSetting('channel', {}) || {}).language);
+  if (provider === 'edge') return s.edge_voice || require('./edgetts').defaultVoice(require('./channels').profile().language);
   return s[`${provider}_voice`] || '';
 };
 // errors that won't go away by waiting (account, key, plan, voice) -> switch to the next voice straight away

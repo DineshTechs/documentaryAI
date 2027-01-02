@@ -34,10 +34,19 @@ const TOKEN_KEYS = ['refresh_token', 'access_token', 'expires_at', 'channel_titl
 const creds = () => store.getSetting('youtube', {}) || {};
 const motionCreds = () => store.getSetting('youtube_motion', {}) || {};
 const motionConnected = () => !!motionCreds().refresh_token;
-const accountFor = (p) => (p && p.kind === 'motion' && motionConnected() ? 'motion' : 'main');
+// each channel (Settings → Channels) has its own login: "main" = setting youtube, other channels = youtube_ch_<id>;
+// "motion" is the older single Motion Graphics channel. A film of another channel never goes to the main channel.
+const chKey = (account) => `youtube_ch_${account}`;
+const connectedAs = (account) => (account === 'main' ? !!creds().refresh_token : account === 'motion' ? motionConnected() : !!(store.getSetting(chKey(account), {}) || {}).refresh_token);
+function accountFor(p) {
+  const ch = require('./channels').idOf(p);
+  if (ch !== 'main') return ch;
+  return p && p.kind === 'motion' && motionConnected() ? 'motion' : 'main';
+}
 const currentAccount = () => (ACCOUNT.getStore() || {}).account || 'main';
-function loginOf(account) { const c = creds(); return account === 'motion' ? { client_id: c.client_id, client_secret: c.client_secret, ...motionCreds() } : c; }
+function loginOf(account) { const c = creds(); return account === 'main' ? c : { client_id: c.client_id, client_secret: c.client_secret, ...(account === 'motion' ? motionCreds() : store.getSetting(chKey(account), {}) || {}) }; }
 function saveLogin(account, c) {
+  if (account !== 'main' && account !== 'motion') { store.setSetting(chKey(account), Object.fromEntries(TOKEN_KEYS.filter((k) => c[k] !== undefined).map((k) => [k, c[k]]))); return; }
   if (account === 'motion') store.setSetting('youtube_motion', Object.fromEntries(TOKEN_KEYS.filter((k) => c[k] !== undefined).map((k) => [k, c[k]])));
   else store.setSetting('youtube', c);
 }
@@ -82,7 +91,7 @@ async function accessToken(account) {
   account = account || currentAccount();
   const c = loginOf(account);
   if (c.access_token && (c.expires_at || 0) > Date.now() / 1000) return c.access_token;
-  if (!c.refresh_token) throw new Error('YouTube is not connected. Connect your channel in Settings.');
+  if (!c.refresh_token) { const ch = account === 'main' || account === 'motion' ? null : require('./channels').get(account); throw new Error(ch ? `The YouTube channel for "${ch.name}" is not connected. Connect it in Settings → Channels.` : 'YouTube is not connected. Connect your channel in Settings.'); }
   let tok;
   try { tok = await tokenRequest({ client_id: c.client_id, client_secret: c.client_secret, refresh_token: c.refresh_token, grant_type: 'refresh_token' }); }
   catch (e) { throw new Error(`Could not refresh the YouTube login (reconnect in Settings): ${e.message}`); }
@@ -94,6 +103,7 @@ async function accessToken(account) {
 
 function disconnect(account = 'main') {
   if (account === 'motion') { store.setSetting('youtube_motion', {}); return; }
+  if (account !== 'main') { store.setSetting(chKey(account), {}); return; }
   const c = creds();
   for (const k of TOKEN_KEYS) delete c[k];
   store.setSetting('youtube', c);
@@ -171,7 +181,7 @@ function gatherContext(p, root) {
 }
 
 // YouTube language code for a film (Hindi and Hinglish videos are tagged as Hindi)
-const langCode = (p) => seo.langCode(p, (store.getSetting('channel', {}) || {}).language);
+const langCode = (p) => seo.langCode(p, require('./channels').profile().language);
 // the second language for the title/description: English for Indian-language videos, Hindi for English ones
 const otherLang = (p) => (langCode(p) === 'en' ? 'hi' : 'en');
 const otherLangName = (p) => (otherLang(p) === 'en' ? 'English' : 'Hindi (Devanagari)');
@@ -197,7 +207,7 @@ async function seoReport(p, root) {
   const m = store.getMeta(p.id);
   let duration = 0;
   try { if (p.final_video) duration = await ff.duration(path.join(root, p.final_video)); } catch (_) { /* */ }
-  const lang = seo.uploadLang(p, m, (store.getSetting('channel', {}) || {}).language);
+  const lang = seo.uploadLang(p, m, require('./channels').profile().language);
   return { ...seo.audit(p, m, root, { duration }), language: lang, preview: seo.prepare(p, m, root, { duration, lang }) };
 }
 
@@ -309,7 +319,7 @@ async function designThumbnails(p, root, specs = null) {
     if (!images.length) throw new Error('This film has no photos in images/ to build a thumbnail from.');
     let credits = '';
     try { credits = fs.readFileSync(path.join(root, 'credits.md'), 'utf8').slice(0, 2500); } catch (_) {}
-    const ch = store.getSetting('channel', {}) || {};
+    const ch = require('./channels').profile();
     const m = store.getMeta(p.id) || {};
     const prompt = `Design 3 different YouTube thumbnails for this documentary. They must make people click on a phone screen.
 Title: ${m.title || p.title}
@@ -335,7 +345,7 @@ Reply with JSON: {"thumbnails": [{"image": "images/…", "text": "…", "highlig
 }
 
 async function generateMetadata(p, root) {
-  const ch = store.getSetting('channel', {}) || {};
+  const ch = require('./channels').profile();
   const prompt = `Write YouTube metadata for a documentary video.
 
 Channel: ${ch.name || ''}
@@ -402,7 +412,7 @@ function startUpload(p, root) {
   if (uploading.has(p.id)) return false;
   uploading.add(p.id);
   store.saveMeta(p.id, { upload_status: 'starting', upload_progress: 0, upload_error: null });
-  ACCOUNT.run({ account: accountFor(p) }, () => upload(p, root)).finally(() => uploading.delete(p.id));
+  ACCOUNT.run({ account: accountFor(p) }, () => require('./channels').run(p.channel_id, () => upload(p, root))).finally(() => uploading.delete(p.id));
   return true;
 }
 
@@ -424,7 +434,7 @@ async function upload(p, root) {
     if (!m.title) throw new Error('Add a title (or generate metadata) first.');
     let duration = 0;
     try { duration = await ff.duration(video); } catch (_) { /* chapters are checked without it */ }
-    const lang = seo.uploadLang(p, m, (store.getSetting('channel', {}) || {}).language);
+    const lang = seo.uploadLang(p, m, require('./channels').profile().language);
     const fix = seo.prepare(p, m, root, { duration, lang });
     const u = uploadSettings(m);
     const status = { privacyStatus: u.privacy, selfDeclaredMadeForKids: u.made_for_kids, containsSyntheticMedia: u.synthetic_media,
@@ -515,5 +525,5 @@ async function uploadThumbnail(videoId, file) {
   if (!r.ok) throw new Error((await r.text()).slice(0, 300));
 }
 
-module.exports = { accountFor, motionConnected, motionCreds, ACCOUNT, CATEGORIES, REDIRECT_PATH, publicUrl, redirectUri, creds, authUrl, exchangeCode, accessToken, disconnect,
+module.exports = { connectedAs, loginOf, accountFor, motionConnected, motionCreds, ACCOUNT, CATEGORIES, REDIRECT_PATH, publicUrl, redirectUri, creds, authUrl, exchangeCode, accessToken, disconnect,
   saveMeta, generateMetadata, extractThumbnail, startUpload, designThumbnails, langCode, fixSeo, seoReport, captionFiles, parseSrt, analyzeChannel, parseChannelUrl, uploadSettings, UPLOAD_DEFAULTS, playlists, retryThumbnail };

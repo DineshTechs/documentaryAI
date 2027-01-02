@@ -137,7 +137,7 @@ async function find({ geo = 'IN', lang = 'en', theme = '', refresh = false } = {
   if (!google.length && !news.length && !raw.wikipedia.length && !days.length && !(yt || []).length)
     throw new Error(`Could not read any trend source: ${Object.entries(errors).map(([k, v]) => `${k}: ${v}`).join('; ')}`);
 
-  const ch = store.getSetting('channel', {}) || {};
+  const ch = require('./channels').profile();
   const REGION = { IN: 'India', US: 'the United States', GB: 'the United Kingdom', CA: 'Canada', AU: 'Australia', PK: 'Pakistan', BD: 'Bangladesh', NP: 'Nepal', AE: 'the UAE', SG: 'Singapore', DE: 'Germany', FR: 'France', JP: 'Japan', BR: 'Brazil' }[geo] || geo;
   const chLang = ch.language || 'English';
   const made = (store.projects() || []).map((p) => p.title).slice(0, 40);

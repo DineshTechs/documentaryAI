@@ -104,7 +104,7 @@ const TOOLS = [
     parameters: { type: 'object', properties: { summary: { type: 'string' }, video: { type: 'string' }, srt: { type: 'string' } }, required: ['summary', 'video'] } },
 ];
 
-const filmLanguage = (p) => p.language || (store.getSetting('channel', {}) || {}).language || 'English';
+const filmLanguage = (p) => p.language || require('./channels').profile().language || 'English';
 function languageRules(lang) {
   if (/hinglish/i.test(lang)) return `- Narration: natural spoken Hinglish, the way Indian YouTubers talk: Hindi sentences with common English words
   (technology, science, numbers, names). Write Hindi words in Devanagari and English words in English letters, e.g.
@@ -192,7 +192,7 @@ tts_generate and the renders reuse unchanged lines and scenes automatically, so 
 }
 
 function systemPrompt(p) {
-  const channel = store.getSetting('channel', {}) || {};
+  const channel = require('./channels').profile();
   const t = tts.settings();
   return `You are the film-making agent inside "Documentary Studio", a web app for a YouTube documentary channel.
 You research, write and direct short narrated documentary films, then render them with the built-in renderer.
@@ -291,7 +291,7 @@ function start(pid) {
   r.running = true;
   RUNNERS.set(pid, r);
   store.updateProject(pid, { status: 'running' });
-  loop(r).catch(() => {}).finally(() => { r.running = false; r.current = null; });
+  require('./channels').run((store.getProject(pid) || {}).channel_id, () => loop(r)).catch(() => {}).finally(() => { r.running = false; r.current = null; });
   return true;
 }
 
@@ -1124,7 +1124,7 @@ function manualRender(pid, quality = 'final') {
   RUNNERS.set(pid, r);
   const label = quality === 'draft' ? 'draft render' : 'final render';
   store.addEvent(pid, 'system', `Started ${label}`);
-  render(r, p, 'film', { quality }, label).then((res) => {
+  require('./channels').run(p.channel_id, () => render(r, p, 'film', { quality }, label)).then((res) => {
     if (!res.ok) { store.addEvent(pid, 'error', `Render failed:\n- ${res.errors.join('\n- ')}`, { fatal: true }); return; }
     if (quality !== 'draft') store.updateProject(pid, { final_video: res.video, final_srt: res.srt });
     store.addEvent(pid, 'system', `Rendered ${res.video} (${res.seconds} s, took ${res.renderSeconds} s)${(res.warnings || []).length ? '\nWarnings: ' + res.warnings.join(' / ') : ''}`);
