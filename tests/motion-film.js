@@ -134,13 +134,20 @@ const wait = async (fn, ms = 120000, what = 'condition') => { const t0 = Date.no
   autopilot.saveShorts({ enabled: true, times: '09:00', category: 'money', upload: 'schedule', publish_time: '12:30' });
   const sp = await autopilot.runNow('manual', 'shorts');
   assert(sp.kind === 'motion' && sp.aspect === '9:16' && sp.autopilot.line === 'shorts' && sp.title === 'Short idea: chai ka hisaab', `Shorts autopilot made #${sp.id} from the Short idea`);
+  // queue empty: the AI picks a new Short in the niche (not a documentary trend)
+  for (const i of store.ideas()) if (i.film_type === 'motion' && i.motion_format === 'short' && !i.project_id) store.updateIdea(i.id, { project_id: 999 });
+  const keepChat = llm.chat;
+  llm.chat = async (pr, m, sys, msgs) => (/Suggest ONE new YouTube Short/.test(msgs[0].content || '') ? { text: JSON.stringify({ title: 'Gold ₹1000 se ₹1 lakh tak', notes: 'gold price growth, rule of 72' }), usage: {} } : keepChat(pr, m, sys, msgs));
+  const sp2 = await autopilot.runNow('manual', 'shorts');
+  assert(sp2.title === 'Gold ₹1000 se ₹1 lakh tak' && /your niche/.test(sp2.autopilot.from), `empty Shorts queue: the AI picked a niche topic (${sp2.autopilot.from})`);
+  assert(/AI picks a new topic in your niche/.test(autopilot.shortsStatus().queue.note), 'the Shorts queue explains what happens when it is empty');
   assert(!('shorts' in autopilot.settings()) && autopilot.settings().aspect === '16:9', 'documentary autopilot: no Shorts cut from films, always 16:9');
   // scheduled publishing: Shorts and films each get one slot a day, they don't take each other's days
-  require('../src/youtube').saveMeta(pid, { publish_at: autopilot.nextPublishSlot(autopilot.shortsSettings(), pid).at.toISOString() }); // pid is a Short (9:16)
   const doc = services.createProject({ title: 'A documentary', aspect: '16:9' }, false);
+  const d0 = autopilot.nextPublishSlot(autopilot.settings(), doc.id);
+  require('../src/youtube').saveMeta(pid, { publish_at: `${d0.day}T07:00:00.000Z` }); // pid is a Short, out at 12:30 IST on the documentary's day
   const d1 = autopilot.nextPublishSlot(autopilot.settings(), doc.id), s2 = autopilot.nextPublishSlot(autopilot.shortsSettings(), sp.id);
-  const day1 = autopilot.nextPublishSlot(autopilot.shortsSettings(), pid).day;
-  assert(d1.day === day1 && s2.day !== day1, `a documentary can go out the same day as a Short (${d1.day}); the next Short waits a day (${s2.day})`);
+  assert(d1.day === d0.day && s2.day !== d0.day, `a documentary can go out the same day as a Short (${d1.day}); the next Short takes another day (${s2.day})`);
 
   // 8. the web API the app uses
   require('../src/server').listen(8791, '127.0.0.1');
@@ -170,7 +177,7 @@ const wait = async (fn, ms = 120000, what = 'condition') => { const t0 = Date.no
   assert(list.find((x) => x.id === pid).kind === 'motion', 'film list tells motion films apart');
   assert((await api(`/api/projects/${pid}/shorts`, { method: 'POST', body: {} })).status === 410, 'cutting Shorts from a film is gone');
   const sh = (await api('/api/shorts-autopilot')).data;
-  assert(sh.settings.enabled && sh.settings.category === 'money' && sh.runs.length === 1, 'Shorts settings and runs in the API');
+  assert(sh.settings.enabled && sh.settings.category === 'money' && sh.runs.length === 2, 'Shorts settings and runs in the API');
   const page = (await api('/static/app.js')).data.toString();
   assert(/tabScenes/.test(page) && /motionFilmModal/.test(page), 'the web app has the scene editor and the create form');
 

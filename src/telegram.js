@@ -913,4 +913,4 @@ async function sendTest() {
   await broadcast('👋 Test message from Documentary Studio. Notifications are working.');
 }
 
-module.exports = { dailyText, dailyTick, telegramCopy, verifyWebApp, notifyEvent, start, configure, publicStatus, newPairCode, removeUser, sendTest, handleWebhook, handleUpdate, _set: (b) => { bot = b; }, STATUS, TG, zonedToUtc };
+module.exports = { broadcast, dailyText, dailyTick, telegramCopy, verifyWebApp, notifyEvent, start, configure, publicStatus, newPairCode, removeUser, sendTest, handleWebhook, handleUpdate, _set: (b) => { bot = b; }, STATUS, TG, zonedToUtc };

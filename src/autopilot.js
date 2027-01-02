@@ -93,17 +93,47 @@ function queue(n = 6, s = settings()) {
   const ideas = s.source === 'trends' ? [] : queuedIdeas(s._line);
   const slots = upcomingSlots(s, Math.max(n, ideas.length ? Math.min(ideas.length, 12) : n));
   const rows = (slots.length ? slots : ideas.map(() => null)).map((slot, i) => (ideas[i] ? { slot, idea: { id: ideas[i].id, title: ideas[i].title } } : { slot, trend: s.source !== 'ideas', empty: s.source === 'ideas' }));
-  const ideasLeft = ideas.length;
+  const ideasLeft = ideas.length, sh = s._line === 'shorts';
+  if (sh && s.source === 'both') {
+    const note = !ideasLeft ? 'The Short ideas queue is empty: for each Short the AI picks a new topic in your niche (category and theme below), never one already made.'
+      : `${ideasLeft} Short idea${ideasLeft > 1 ? 's' : ''} in the queue. After they run out, the AI picks new topics in your niche by itself (Telegram tells you when 3 are left).`;
+    return { rows, ideas_left: ideasLeft, source: s.source, note, enabled: !!s.enabled };
+  }
   const note = s.source === 'trends' ? 'Topics come only from today\'s trends (Settings → Autopilot → Topics from).'
     : !ideasLeft ? (s.source === 'ideas' ? 'The queue is empty and autopilot uses only your ideas: the next run will NOT make a film until you add ideas.' : 'The queue is empty: each run finds a trending topic for your channel at that moment, the best one not made before.')
     : `${ideasLeft} ${s._line === 'shorts' ? 'Short ' : ''}idea${ideasLeft > 1 ? 's' : ''} in the queue.${s.source === 'both' ? ' After they run out, autopilot uses trending topics.' : ' After they run out, autopilot stops making films until you add more.'}`;
   return { rows, ideas_left: ideasLeft, source: s.source, note, enabled: !!s.enabled };
 }
+// Shorts with no Short ideas left: the AI writes a fresh evergreen Short in your niche (category + theme), never one
+// already made; today's trends (documentary-minded) are only the fallback
+const NICHE = {
+  money: 'everyday money and the Indian economy explained with real calculations (inflation, prices, EMIs, interest, GST, taxes, the Budget, saving over time); concepts only, never advice on what to buy',
+  history: 'Indian and world history in numbers (costs, distances, populations, dates) with sources',
+  science: 'science explained with numbers and simple comparisons', facts: 'how everyday things work, explained with numbers', tech: 'technology explained simply with numbers',
+  health: 'general health facts with official sources (no medical advice)', general: 'general knowledge explained with numbers',
+};
+async function aiShortIdea(s) {
+  const llm = require('./llm');
+  const made = store.projects().filter((p) => p.aspect === '9:16').map((p) => p.title).slice(-60);
+  const asked = store.ideas().filter(isShortIdea).map((i) => i.title).slice(-60);
+  const prompt = `Suggest ONE new YouTube Short (40 seconds, animated Motion Graphics explainer with big numbers, charts and a formula) for an Indian Hinglish channel.
+Niche: ${NICHE[s.category] || NICHE.facts}.${s.theme ? `\nTheme the owner wants: ${s.theme}.` : ''}
+It must be evergreen, answerable with a calculation or an official figure, and have a surprising number in the first 2 seconds.
+Already made or planned (do NOT repeat these or near-copies):\n${[...made, ...asked].map((t) => `- ${t}`).join('\n') || '- (none)'}
+Answer only JSON: {"title":"short Hinglish title in Roman letters","notes":"what to explain, the calculation or official source to use, and the hook"}`;
+  const r = await llm.chatChain(llm.chain(), 'You plan short explainer videos. Answer only with JSON.', [{ role: 'user', content: prompt }], null, 600);
+  const j = llm.parseJson(r.text) || {};
+  if (!j.title || alreadyMade(j.title)) throw new Error('The AI gave no new Short idea');
+  return { title: String(j.title).slice(0, 120), topic: String(j.notes || j.title).slice(0, 1500), from: `a new idea in your niche (${r.provider})`, motion_category: s.category, motion_format: 'short' };
+}
 async function pickTopic(s) {
   if (s.source !== 'trends') {
     const idea = queuedIdeas(s._line)[0];
     if (idea) return { title: idea.title, topic: idea.notes || idea.title, idea_id: idea.id, from: 'your saved ideas', film_type: idea.film_type || null, motion_category: idea.motion_category, motion_format: idea.motion_format };
-    if (s.source === 'ideas') throw new Error('No unused ideas left in Ideas & calendar. Add some, or let autopilot use trending topics.');
+    if (s.source === 'ideas') throw new Error(`No unused ${s._line === 'shorts' ? 'Short ' : ''}ideas left in Ideas & calendar. Add some, or let autopilot find topics by itself.`);
+  }
+  if (s._line === 'shorts') {
+    try { return await aiShortIdea(s); } catch (_) { /* fall back to today's trends */ }
   }
   const trends = require('./trends');
   const res = await trends.find({ geo: s.geo || 'IN', lang: /hindi/i.test((store.getSetting('channel', {}) || {}).language || '') ? 'hi' : 'en', theme: s.theme || '', refresh: true });
@@ -148,6 +178,10 @@ async function runShort(s, why) {
   log(p.id, `started this Short (${why === 'manual' ? 'Make one now' : `scheduled ${why}`}). Topic from ${t.from}.`);
   require('./agent').kickoff(p.id).catch((e) => store.addEvent(p.id, 'error', `Could not start: ${e.message}`, { fatal: true }));
   setState((st) => { st.sruns = [{ pid: p.id, title: p.title, at: Date.now(), why, kind: 'short' }, ...(st.sruns || [])].slice(0, 30); st.s_last_error = null; });
+  const left = s.source === 'trends' ? null : queuedIdeas('shorts').length;
+  if (left != null && left <= 3 && t.idea_id) {
+    require('./telegram').broadcast(left ? `📱 Only ${left} Short idea${left > 1 ? 's' : ''} left in the queue. Add more in Ideas (type 📱 Short)${s.source === 'both' ? ', or the AI will pick new ones in your niche when they run out' : ''}.` : `📱 That was the last Short idea in the queue. ${s.source === 'both' ? 'From now on the AI picks a new topic in your niche for each Short, until you add more ideas.' : 'Shorts stop until you add ideas (type 📱 Short), because Topics is set to "Only my Short ideas".'}`).catch(() => {});
+  }
   return store.getProject(p.id);
 }
 
