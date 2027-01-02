@@ -149,6 +149,18 @@ const wait = async (fn, ms = 120000, what = 'condition') => { const t0 = Date.no
   const d1 = autopilot.nextPublishSlot(autopilot.settings(), doc.id), s2 = autopilot.nextPublishSlot(autopilot.shortsSettings(), sp.id);
   assert(d1.day === d0.day && s2.day !== d0.day, `a documentary can go out the same day as a Short (${d1.day}); the next Short takes another day (${s2.day})`);
 
+  // several Shorts a day: each takes the next free publish time
+  autopilot.saveShorts({ times: '08:00, 12:00, 16:00', publish_times: '19:00, 11:00, 15:00' });
+  const ss = autopilot.shortsSettings();
+  assert(ss.per_day === 3 && ss.publish_times.join() === '11:00,15:00,19:00', '3 Shorts a day: 3 make times, publish times sorted');
+  const base = new Date(Date.parse(`${d0.day}T00:00:00+05:30`) + 2 * 86400e3); // midnight in India, two days ahead
+  for (const x of store.allMeta()) if (x.publish_at) require('../src/youtube').saveMeta(x.project_id, { publish_at: null });
+  const ids = [sp.id, sp2.id, v.id, pid];
+  const got = [];
+  for (const id of ids) { const sl = autopilot.nextPublishSlot(ss, id, base); got.push(`${sl.day} ${sl.time}`); require('../src/youtube').saveMeta(id, { publish_at: sl.at.toISOString() }); }
+  assert(new Set(got.slice(0, 3).map((x) => x.slice(0, 10))).size === 1 && got.slice(0, 3).map((x) => x.slice(11)).join() === '11:00,15:00,19:00' && got[3].slice(0, 10) !== got[0].slice(0, 10), `publish slots: ${got.join(' · ')}`);
+  assert(autopilot.shortsStatus().scheduled.length >= 4, 'the Shorts page lists what is scheduled');
+
   // 8. the web API the app uses
   require('../src/server').listen(8791, '127.0.0.1');
   await new Promise((r) => setTimeout(r, 300));

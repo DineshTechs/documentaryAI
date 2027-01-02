@@ -22,7 +22,7 @@ const DEFAULTS = {
 const settings = () => ({ ...DEFAULTS, ...(store.getSetting('autopilot', {}) || {}), aspect: '16:9', _line: 'films' });
 // Shorts autopilot: 9:16 Motion Graphics Shorts on their own schedule, topics and publish time
 const SHORTS_DEFAULTS = {
-  enabled: false, days: [0, 1, 2, 3, 4, 5, 6], times: ['09:00'], tz: '', per_day: 1, source: 'both', theme: '', geo: 'IN',
+  enabled: false, days: [0, 1, 2, 3, 4, 5, 6], times: ['09:00'], publish_times: ['12:30'], tz: '', per_day: 1, source: 'both', theme: '', geo: 'IN',
   category: 'facts', language: '', look: '', duration_s: 40, approve: 'auto', wait_h: 3, upload: 'schedule', publish_time: '12:30', resumes: 3,
 };
 const shortsSettings = () => ({ ...SHORTS_DEFAULTS, ...(store.getSetting('shorts_autopilot', {}) || {}), _line: 'shorts' });
@@ -49,7 +49,9 @@ function dueSlot(s, now = new Date()) {
   if (!(s.days || []).includes(z.dow)) return null;
   const mins = z.hh * 60 + z.mm;
   const past = cleanTimes(s).filter((t) => { const [h, m] = t.split(':').map(Number); const at = h * 60 + m; return mins >= at && mins - at < 360; });
-  return past.length ? `${z.ymd} ${past[past.length - 1]}` : null;
+  // the earliest time today that has not run yet (a slot that had to wait is not lost when the next one comes)
+  const done = state()[slotsKey(s)] || [];
+  return past.map((t) => `${z.ymd} ${t}`).find((x) => !done.includes(x)) || null;
 }
 // the next scheduled run, for display
 function nextRun(s, now = new Date()) {
@@ -283,17 +285,24 @@ async function approveNow(pid, title) {
 }
 // "schedule": the next free evening at publish_time (today if there are 2+ hours left, else tomorrow), one film a day:
 // a day that already has a scheduled autopilot film is skipped
+const publishTimes = (s) => [...new Set((Array.isArray(s.publish_times) && s.publish_times.length ? s.publish_times : [s.publish_time || '18:30']).filter((t) => /^\d{2}:\d{2}$/.test(t)))].sort();
 function nextPublishSlot(s, pid, now = new Date()) {
   const tz = tzOf(s);
   const { zonedToUtc } = require('./telegram');
   const short = isShortFilm(store.getProject(pid));
+  // a slot is a day + one of the publish times; each slot holds one video (Shorts and films have separate slots)
+  const dayOf = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(d);
+  const hmOf = (d) => new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(d);
   const taken = new Set(store.allMeta().filter((m) => m.publish_at && m.project_id !== pid && Date.parse(m.publish_at) > now.getTime() && isShortFilm(store.getProject(m.project_id)) === short)
-    .map((m) => new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(new Date(m.publish_at))));
+    .map((m) => `${dayOf(new Date(m.publish_at))} ${hmOf(new Date(m.publish_at))}`));
+  const times = publishTimes(s);
   for (let i = 0; i < 60; i++) {
-    const day = new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(new Date(now.getTime() + i * 86400e3));
-    const at = zonedToUtc(day, s.publish_time || '18:30', tz);
-    if (at.getTime() - now.getTime() < 2 * 3600e3 || taken.has(day)) continue;
-    return { at, day };
+    const day = dayOf(new Date(now.getTime() + i * 86400e3));
+    for (const t of times) {
+      const at = zonedToUtc(day, t, tz);
+      if (at.getTime() - now.getTime() < 2 * 3600e3 || taken.has(`${day} ${t}`)) continue;
+      return { at, day, time: t };
+    }
   }
   return null;
 }
@@ -369,14 +378,17 @@ async function tick(now = new Date()) {
     if (!ls.enabled) continue;
     const slot = dueSlot(ls, now), key = slotsKey(ls);
     if (!slot || (state()[key] || []).includes(slot)) continue;
-    setState((st) => { st[key] = [slot, ...(st[key] || [])].slice(0, 60); });
     const today = slot.slice(0, 10);
     const madeToday = (state()[runsKey(ls)] || []).filter((r) => r.why !== 'manual' && String(r.why).startsWith(today)).length;
-    if (madeToday >= Math.max(1, ls.per_day)) continue;
-    if (active().some((p) => lineOf(p) === ls._line && (p.status === 'running' || agent.isRunning(p.id) || p.status === 'awaiting_approval'))) {
-      setState((st) => { st[ls._line === 'shorts' ? 's_last_error' : 'last_error'] = { at: Date.now(), message: `Skipped ${slot}: the previous autopilot ${ls._line === 'shorts' ? 'Short' : 'film'} is still being made.` }; });
+    if (madeToday >= Math.max(1, ls.per_day)) { setState((st) => { st[key] = [slot, ...(st[key] || [])].slice(0, 60); }); continue; }
+    // the previous one is still being made: wait (this slot stays due for a few hours and starts when it is free).
+    // Shorts waiting for your approval don't block the next Short.
+    const blocking = (p) => lineOf(p) === ls._line && (p.status === 'running' || agent.isRunning(p.id) || (ls._line !== 'shorts' && p.status === 'awaiting_approval'));
+    if (active().some(blocking)) {
+      setState((st) => { st[ls._line === 'shorts' ? 's_last_error' : 'last_error'] = { at: Date.now(), message: `${slot}: waiting, the previous autopilot ${ls._line === 'shorts' ? 'Short' : 'film'} is still being made.` }; });
       continue;
     }
+    setState((st) => { st[key] = [slot, ...(st[key] || [])].slice(0, 60); });
     try { await runNow(slot, ls._line); } catch (_) { /* recorded in state */ }
   }
 }
@@ -389,7 +401,9 @@ function status() {
 function shortsStatus() {
   const s = shortsSettings(), st = state();
   return { settings: s, tz: tzOf(s), next: nextRun(s), runs: (st.sruns || []).slice(0, 10).map((r) => ({ ...r, status: (store.getProject(r.pid) || {}).status || 'deleted' })),
-    last_error: st.s_last_error || null, queue: queue(6, s), active: active().filter((p) => lineOf(p) === 'shorts').map((p) => ({ id: p.id, title: p.title, status: p.status, stage: p.stage })) };
+    last_error: st.s_last_error || null, queue: queue(6, s), publish_times: publishTimes(s),
+    scheduled: store.allMeta().filter((m) => m.publish_at && Date.parse(m.publish_at) > Date.now() && isShortFilm(store.getProject(m.project_id))).sort((a, b) => Date.parse(a.publish_at) - Date.parse(b.publish_at)).slice(0, 12)
+      .map((m) => ({ pid: m.project_id, title: (store.getProject(m.project_id) || {}).title, at: m.publish_at, uploaded: !!m.youtube_id })), active: active().filter((p) => lineOf(p) === 'shorts').map((p) => ({ id: p.id, title: p.title, status: p.status, stage: p.stage })) };
 }
 function saveShorts(b) {
   const n = { ...shortsSettings() };
@@ -404,6 +418,12 @@ function saveShorts(b) {
   for (const [k, ok] of [['source', ['both', 'ideas', 'trends']], ['approve', ['auto', 'script']], ['upload', ['off', 'private', 'unlisted', 'public', 'schedule']], ['category', S.CATEGORIES.filter((c) => c !== 'news')], ['language', ['', ...S.LANGUAGES]]]) if (ok.includes(b[k])) n[k] = b[k];
   if (b.look != null) n.look = require('./motion/film').themeNames().includes(b.look) ? b.look : '';
   if (b.publish_time != null && /^\d{1,2}:\d{2}$/.test(String(b.publish_time).trim())) n.publish_time = String(b.publish_time).trim().padStart(5, '0');
+  // several Shorts a day: one is made at each "make" time, and each goes out at the next free publish time
+  if (b.publish_times != null) {
+    const pt = (Array.isArray(b.publish_times) ? b.publish_times : String(b.publish_times).split(/[ ,]+/)).map((t) => String(t).trim()).filter((t) => /^\d{1,2}:\d{2}$/.test(t)).map((t) => t.padStart(5, '0'));
+    if (pt.length) { n.publish_times = [...new Set(pt)].sort().slice(0, 8); n.publish_time = n.publish_times[0]; }
+  }
+  n.per_day = Math.max(1, (n.times || []).length);
   for (const k of ['theme', 'geo']) if (b[k] != null) n[k] = String(b[k]).slice(0, k === 'geo' ? 2 : 120);
   if (n.tz) { try { new Intl.DateTimeFormat('en', { timeZone: n.tz }); } catch (_) { throw new Error(`Unknown time zone "${n.tz}" (e.g. Asia/Kolkata)`); } }
   store.setSetting('shorts_autopilot', n);
@@ -446,4 +466,4 @@ function dueSoon(minutes = 30) {
   }
   return store.projects().some((p) => p.autopilot && p.status !== 'done' && p.status !== 'error' && !p.autopilot_gave_up);
 }
-module.exports = { shortsStatus, saveShorts, shortsSettings, queue, dueSoon, nextPublishSlot, start, tick, runNow, status, save, settings, dueSlot, nextRun, onEvent, _uploadNow: uploadNow };
+module.exports = { publishTimes, shortsStatus, saveShorts, shortsSettings, queue, dueSoon, nextPublishSlot, start, tick, runNow, status, save, settings, dueSlot, nextRun, onEvent, _uploadNow: uploadNow };
