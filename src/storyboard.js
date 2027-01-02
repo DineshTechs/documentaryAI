@@ -58,6 +58,9 @@ async function build(p, root) {
     for (const l of out) l.subjects = ((plan.lines || {})[l.id] || []).map((k) => names[k]).filter(Boolean);
   }
   const sig = signature(root);
+  let film = {}; try { film = readFilm(root); } catch (_) { /* */ }
+  const gaps = Object.fromEntries(gapLines(out, film).map((g) => [g.id, g.why]));
+  for (const l of out) if (gaps[l.id]) l.gap = gaps[l.id];
   return { lines: out, strategy: pictureplan.strategyOf(p), strategies: pictureplan.STRATEGIES,
     plan: plan ? { at: plan.at, pictures: plan.pictures, subjects: (plan.subjects || []).length, gaps: (plan.gaps || []).length } : null,
     job: pictureplan.jobOf(p.id), ready: true, sig, approved: !!p.pictures_approved_sig && p.pictures_approved_sig === sig,
@@ -185,4 +188,36 @@ Prefer landscape, large, real photos/maps over logos or text. Reply as JSON: {"p
   return { ...res, file, title: c.title, license: c.license, query: queries[0] || '', from: c.source === 'pool' ? 'pool' : 'search' };
 }
 
-module.exports = { build, place, search, fetchPick, autoPick, signature, approved, confirmOn };
+// ---------------------------------------------------------------- filling the gaps (automatic, before rendering)
+// Lines the viewer would watch without a picture: nothing but text/notes/documents on screen, or the same picture
+// for too long (over ~12 s in a long film, ~6 s in a Short). Each gets a picture of its own (autoPick: the whole-
+// script pool first, then a search of every picture service, the AI choosing the best match).
+function gapLines(lines, film) {
+  const stale = film && film.aspect === '9:16' ? 6 : 12;
+  const out = [];
+  let lastChange = 0, prev = '';
+  for (const l of lines) {
+    const vis = l.pics.filter((x) => (x.src && x.exists !== false) || x.type === 'map');
+    const key = vis.map((x) => x.src || `map${x.ref}`).sort().join('|');
+    if (vis.some((x) => x.own) || key !== prev) lastChange = l.at;
+    prev = key;
+    const why = !vis.length ? 'no picture' : l.at + l.dur - lastChange > stale + 0.5 ? `same picture for ${Math.round(l.at + l.dur - lastChange)} s` : null;
+    if (why) { out.push({ id: l.id, why }); lastChange = l.at; } // it gets its own picture, so the clock restarts here
+  }
+  return out;
+}
+async function fillGaps(p, root, { max = 40, onProgress = () => {} } = {}) {
+  const sb = await build(p, root);
+  if (!sb.ready) return { gaps: 0, filled: 0, failed: 0 };
+  let film = {}; try { film = readFilm(root); } catch (_) { /* */ }
+  const gaps = gapLines(sb.lines, film).slice(0, max);
+  let filled = 0, failed = 0;
+  for (const [k, g] of gaps.entries()) {
+    onProgress(k, gaps.length, g);
+    try { await autoPick(p, root, g.id); filled++; } catch (_) { failed++; }
+  }
+  if (gaps.length) store.addEvent(p.id, 'system', `Pictures: ${gaps.length} line${gaps.length > 1 ? 's' : ''} had no picture or the same one for too long; ${filled} got a picture of their own${failed ? `, ${failed} found nothing (a broader picture stays)` : ''}.`);
+  return { gaps: gaps.length, filled, failed };
+}
+
+module.exports = { build, place, search, fetchPick, autoPick, signature, approved, confirmOn, gapLines, fillGaps };

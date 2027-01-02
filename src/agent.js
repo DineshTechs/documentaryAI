@@ -404,6 +404,17 @@ async function findPicture(root, query, { saveAs, tall } = {}) {
   return `Nothing free found for "${query}" in ${tried.join(', ')} (also tried shorter searches). Don't keep searching for this line: use a broader picture of the same subject, a map, or a picture already in images/.`;
 }
 
+// Before any render: lines with no picture (or the same picture for too long) get one of their own, in code, so it
+// doesn't depend on the AI following the "add more pictures" hints. Once per version of the pictures.
+async function fillPictureGaps(p, root) {
+  const sb = require('./storyboard');
+  const sig = sb.signature(root), pr = store.getProject(p.id);
+  if (!sig || pr.gapfill_sig === sig) return;
+  store.addEvent(p.id, 'system', 'Checking every line for a picture before rendering…', { minor: true });
+  await sb.fillGaps(pr, root).catch((e) => store.addEvent(p.id, 'system', `Picture check skipped: ${e.message}`, { minor: true }));
+  store.updateProject(p.id, { gapfill_sig: sb.signature(root) });
+}
+
 // The user confirms the picture for every line before anything is rendered (Settings: can be switched off)
 function picturesGate(p, root) {
   const sb = require('./storyboard');
@@ -884,11 +895,13 @@ async function executeTool(r, p, name, a) {
       if (!pr.visuals_reviewed_at || pr.visuals_reviewed_at < fm) {
         if (!pr.visuals_nag) { store.updateProject(p.id, { visuals_nag: fm || 1 }); return { content: 'Before the draft: run review_visuals to check that each line shows what it talks about, and fix the weak lines. (Call render_draft again to skip.)' }; }
       }
+      await fillPictureGaps(p, root);
       { const stop = picturesGate(p, root); if (stop) return stop; }
       { const stop = await ensureAudio(r, p, root); if (stop) return stop; }
       return { content: fmtResult(await render(r, p, 'film', { quality: 'draft', from: a.from || 0, to: a.to }, 'draft')) };
     }
     case 'render_final': {
+      await fillPictureGaps(p, root);
       { const stop = picturesGate(p, root); if (stop) return stop; }
       // never render a film with silent stretches: retry the voice, else stop
       { const stop = await ensureAudio(r, p, root); if (stop) return stop; }

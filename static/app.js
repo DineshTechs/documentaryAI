@@ -1060,14 +1060,14 @@ async function tabPictures(el, keepScroll) {
     bindConfirmToggle(el); bindPlanBar(el, sb, pid); return;
   }
   const weakOf = (l) => !l.manual && l.score !== undefined && l.score !== null && l.score < 2;
-  const none = (l) => !l.pics.some((x) => x.src || x.type === "map");
+  const none = (l) => !l.pics.some((x) => x.src || x.type === "map") || !!l.gap; // no picture, or the same one for too long
   const weak = sb.lines.filter(weakOf).length, empty = sb.lines.filter(none).length, missing = sb.lines.filter((l) => l.pics.some((x) => !x.exists)).length;
   const shown = sb.lines.filter((l) => SB.filter === "weak" ? weakOf(l) || none(l) || l.pics.some((x) => !x.exists) : SB.filter === "marked" ? SB.marks[l.id] : true);
   const marked = Object.keys(SB.marks).filter((k) => SB.marks[k]);
   const state = sb.approved ? `<span class="pill done">✓ Confirmed</span>` : sb.waiting ? `<span class="pill awaiting_approval">✋ Waiting for you</span>` : `<span class="pill idle">Not confirmed</span>`;
   el.innerHTML = `<div class="sb-head">
       <div class="grow"><b>${sb.lines.length} lines</b> ${state}
-        <div class="hint">${weak ? `<span class="warn">${weak} weak match${weak > 1 ? "es" : ""}</span> · ` : sb.reviewed_at ? "AI check: all lines match · " : "Not checked by the AI yet · "}${empty ? `<span class="warn">${empty} with no picture</span> · ` : ""}${missing ? `<span class="warn">${missing} missing file${missing > 1 ? "s" : ""}</span> · ` : ""}Click a picture to replace it.</div></div>
+        <div class="hint">${weak ? `<span class="warn">${weak} weak match${weak > 1 ? "es" : ""}</span> · ` : sb.reviewed_at ? "AI check: all lines match · " : "Not checked by the AI yet · "}${empty ? `<span class="warn">${empty} with no picture or the same one too long</span> · ` : ""}${missing ? `<span class="warn">${missing} missing file${missing > 1 ? "s" : ""}</span> · ` : ""}Click a picture to replace it.</div></div>
       <select id="sb-filter" class="sm"><option value="all">All lines</option><option value="weak">Needs attention</option><option value="marked">Marked for the agent</option></select>
       <button class="sm" id="sb-auto" ${weak + empty ? "" : "disabled"} title="For each weak or empty line: search Commons/Openverse, let the AI pick the best match and place it">✨ Auto-fix ${weak + empty || ""} line${weak + empty === 1 ? "" : "s"}</button>
       <button class="sm" id="sb-agent" ${marked.length ? "" : "disabled"} title="Send the marked lines and your notes to the agent">🤖 Ask agent (${marked.length})</button>
@@ -1145,7 +1145,7 @@ function sbRow(pid, l) {
     return `<div class="sb-pic ${x.ref === "bg" ? "bg" : ""}" title="${tip}">${media}<button class="sm" data-rep="${esc(l.id)}|${x.ref}">Replace</button>${x.ref === "bg" ? `<em>background</em>` : x.lines > 1 ? `<em>${x.lines} lines</em>` : ""}</div>`;
   };
   return `<div class="sb-row ${sc[0] === "bad" || !pics.length ? "weak" : ""}">
-    <div class="sb-txt"><div class="sb-meta"><b>${esc(l.id)}</b> <span class="hint">${mm(l.at)} · scene ${esc(l.scene)}</span> <span class="sb-score ${sc[0]}">${sc[1]}</span></div>
+    <div class="sb-txt"><div class="sb-meta"><b>${esc(l.id)}</b> <span class="hint">${mm(l.at)} · scene ${esc(l.scene)}</span> <span class="sb-score ${sc[0]}">${sc[1]}</span>${l.gap && pics.length ? ` <span class="sb-score mid" title="Viewers see the same picture for too long">⏱ ${esc(l.gap)}</span>` : ""}</div>
       <div class="sb-line">${esc(l.text)}</div>${(l.subjects || []).length ? `<div class="hint">📚 ${l.subjects.map(esc).join(" · ")}</div>` : ""}${l.why && !l.manual && l.score < 2 ? `<div class="hint">AI: ${esc(l.why)}${l.search ? ` · try “${esc(l.search)}”` : ""}</div>` : ""}
       <div class="sb-acts"><button class="sm" data-autoline="${esc(l.id)}">✨ Auto</button><button class="sm" data-add="${esc(l.id)}">＋ Add picture</button>
         <label class="hint"><input type="checkbox" data-mark="${esc(l.id)}" ${SB.marks[l.id] ? "checked" : ""}> mark for agent</label></div>
